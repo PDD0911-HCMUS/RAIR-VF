@@ -1,0 +1,54 @@
+# Source/config sync. Dataset and experiment artifacts are transferred separately.
+- /.git/
+- /.agents/
+- /.codex/
+- /.aws/
+- /.devcontainer/devcontainer.env
+- .venv/
+- venv/
+- env/
+- .cache/
+- __pycache__/
+- .pytest_cache/
+- .mypy_cache/
+- *.pyc
+- *.pyo
+- *.key
+- *.env
+- /keys.txt
+- /Images/
+- /logs/
+- /results/
+- /uploads/
+- /docs/*.png
+- /docs/*.pdf
+- /docs/*.svg
+- /docs/*.jpg
+- /docs/*.jpeg
+- /docs/*.webp
+- /*.pdf
+- /*.xlsx
+- /*.sql
+- /*.dump
+- /*.backup
+- *.zip
+- *.tar
+- *.tar.gz
+- *.7z
+- *.rar
+- *.log
+- /log_tmp.*
+- /simulate.txt
+- /simualte.txt
+- /e1_*.json
+- /e2_*.json
+- /e3_*.json
+- /e1_*.jsonl
+- /e2_*.jsonl
+- /e3_*.jsonl
+
+# Dataset subdirectories are excluded, including directory symlinks.
+# The script syncs protocol_v2 metadata in explicit, separate passes.
++ /datasets/
++ /datasets/*.py
+- /datasets/***

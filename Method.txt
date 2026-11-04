@@ -3,155 +3,722 @@
 
 \begin{figure*}[t]
     \centering
-    \includegraphics[width=\textwidth]{figures/frame_v1.png}
+    \includegraphics[width=\textwidth]{figures/miru_poster_9.png}
     \caption{
-    Overview of the proposed RAIR-VF framework. The framework consists of offline indexing, dialogue context modeling, text embedding, similarity search, Query-Aware Visual Fact Selection (QVFS), candidate-grounded LLM diagnosis, and reasoned refinement suggestions. In the offline indexing stage, image, caption, and visual fact representations are prepared and stored in the candidate database. During interaction, the dialogue context is rewritten into a retrieval-oriented query and encoded as a text embedding. Candidate images are retrieved by similarity search from the indexed database. QVFS then selects compact query-relevant visual facts from the retrieved candidates. The selected evidence is used by the LLM to diagnose matched, missing, or conflicting visual requirements and generate refinement suggestions for the next interaction round.
+    Overview of the proposed RAIR-VF framework.
+    RAIR-VF combines offline candidate indexing with an iterative retrieval and refinement process.
+    During offline indexing, image, textual-description, and visual fact representations are prepared for each candidate.
+    At each interaction turn, the accumulated dialogue context is rewritten into a retrieval-oriented query and encoded in a shared vision--language embedding space.
+    Candidates are ranked over the full retrieval corpus using image-level and description-level similarities, and the top-ranked candidates are retained for candidate-grounded processing.
+    Query-Aware Visual Fact Selection (QVFS) then selects compact query-relevant evidence from the visual facts associated with each retrieved candidate.
+    The selected evidence is used for candidate-grounded LLM diagnosis and refinement generation, producing suggestions that support the next interaction turn.
     }
     \label{fig:rair_overview}
 \end{figure*}
 
-We propose RAIR-VF, a reasoning-augmented interactive image retrieval framework with visual fact grounding. We assume a vision--language embedding model whose image encoder $E_{\mathrm{img}}$ and text encoder $E_{\mathrm{text}}$ map images and text, respectively, into a shared embedding space, enabling query-image similarity computation. RAIR-VF first retrieves candidate images using this shared space. It then introduces the QVFS module that selects compact query-relevant visual facts from the retrieved candidates. The selected facts are used as grounded evidence for LLM-based diagnosis, where the LLM identifies matched, missing, or conflicting visual requirements, and then generates refinement suggestions for the next user query.
+We propose Reasoning-Augmented Interactive Retrieval with Visual Fact Grounding (RAIR-VF), an interactive image retrieval framework in which retrieved candidates serve not only as ranked search results but also as sources of grounded visual evidence for subsequent query refinement.
+The framework is motivated by the observation that an initial textual query may describe only part of the user's intended visual content.
+After retrieval, the returned candidates can reveal additional objects, attributes, actions, relations, and scene properties that are useful for clarifying or narrowing the search intent.
+RAIR-VF explicitly exploits such candidate-level information to support iterative query refinement.
+
+As illustrated in Fig.~\ref{fig:rair_overview}, RAIR-VF consists of five main components: offline indexing, dialogue-aware candidate retrieval, Query-Aware Visual Fact Selection (QVFS), candidate-grounded LLM diagnosis, and refinement generation.
+The framework separates corpus-dependent representation construction from the online interaction process.
+During offline indexing, representations of candidate images, textual descriptions, and associated visual facts are computed and stored.
+During interaction, the accumulated dialogue context is rewritten into a self-contained retrieval query, candidates are ranked over the complete retrieval corpus, and compact visual evidence is selected from the top-ranked candidates.
+The selected evidence is subsequently used by the LLM to diagnose the current retrieval state and generate refinement suggestions for the next interaction turn.
+
+RAIR-VF assumes a vision--language representation model consisting of an image encoder $E_{\mathrm{img}}(\cdot)$ and a text encoder $E_{\mathrm{text}}(\cdot)$.
+The two encoders map visual and textual inputs into a shared embedding space used for candidate retrieval.
+In parallel, fine-grained visual facts provide candidate-specific textual evidence for query-aware selection and subsequent LLM-based reasoning.
+
+
+% =========================================================
+% A. PROBLEM FORMULATION
+% =========================================================
 
 \subsection{Problem Formulation}
 \label{subsec:problem_formulation}
 
-We consider an interactive text-based image retrieval setting. The input consists of an image database $\mathcal{D}=\{c_i\}_{i=1}^{N}$ and a dialogue context at round $t$, denoted as $\mathcal{H}_t=(Q_0,S_0,Q_1,S_1,\ldots,Q_t)$. The output is a ranked list $\mathcal{C}_t$ of images and refinement suggestions $\mathcal{R}_t$ that can help the user improve the next query for exploring desired images.
+We consider an interactive text-based image retrieval setting over an image database $\mathcal{D}$.
+The retrieval database is defined as:
+\begin{equation}
+    \mathcal{D}
+    =
+    \{c_i\}_{i=1}^{|\mathcal{D}|}.
+\end{equation}
 
-Each candidate is represented as $c_i=(I_i,d_i,\mathcal{F}_i)$, where $I_i$ is an image, $d_i$ is its caption or textual description, and $\mathcal{F}_i=\{f_{i,1},f_{i,2},\ldots,f_{i,n_i}\}$ is the set of visual facts associated with the candidate. In this work, visual facts are derived from image-grounded dialogue information in the Visual Dialog (VisDial)~\cite{das2017visualdialog} dataset. Specifically, we convert question--answer pairs into short declarative descriptions that capture fine-grained image information, such as objects, attributes, actions, relations, and scene context. 
-For example, a question--answer pair such as ``What color is the dog?'' and ``Brown'' can be converted into the fact, ``a brown dog,'' while ``Where is the person sitting?'' and ``on a sofa'' can produce, ``a person sitting on a sofa.''
+Each candidate $c_i$ is represented as:
+\begin{equation}
+    c_i
+    =
+    (I_i,d_i,\mathcal{F}_i).
+\end{equation}
 
-At round $t$, $Q_t$ denotes the current user query and $S_j$ denotes the system response at round $j$. The objective is to retrieve candidates that match the current user intent expressed in $\mathcal{H}_t$ and to provide grounded refinement guidance for subsequent interaction.
+Here, $I_i$ denotes the candidate image, $d_i$ denotes its caption or textual description, and $\mathcal{F}_i$ denotes the visual fact set associated with candidate $c_i$.
+The visual fact set is represented as:
+\begin{equation}
+    \mathcal{F}_i
+    =
+    \{f_{i,k}\}_{k=1}^{n_i},
+\end{equation}
+where $n_i$ is the number of visual facts associated with candidate $c_i$.
+Each fact $f_{i,k}$ describes a fine-grained visual element such as an object, attribute, action, relation, or scene property.
+
+The visual fact representation is intentionally independent of a specific dataset annotation format.
+Visual facts may be constructed from image-grounded annotations or, in a broader deployment setting, obtained from visual understanding models such as dense captioning systems.
+Once represented as textual facts, the same QVFS and candidate-grounded reasoning pipeline can be applied without depending on the original annotation structure.
+
+At interaction turn $t$, the accumulated dialogue context is represented as:
+\begin{equation}
+    \mathcal{H}_t
+    =
+    (Q_0,S_0,Q_1,S_1,\ldots,Q_t),
+\end{equation}
+where $Q_t$ denotes the current user query and $S_j$ denotes the system response produced at interaction turn $j$.
+The dialogue context therefore preserves information accumulated throughout the interaction rather than treating each user query independently.
+
+Given $\mathcal{H}_t$, RAIR-VF has two objectives.
+First, the system ranks the candidates in $\mathcal{D}$ according to the current retrieval intent.
+Second, the retrieved candidates are used as grounded evidence for identifying useful refinements that can support the subsequent interaction turn.
+
+In the experiments presented in this work, visual facts are constructed from the image-grounded annotations available in the evaluation datasets.
+For VisDial~\cite{das2017visualdialog}, question--answer annotations are transformed into short declarative visual descriptions.
+For example, the question ``What color is the dog?'' with the answer ``Brown'' can be converted into the fact ``a brown dog.''
+For Flickr30K, visual facts are constructed from the grounded textual annotations provided by Flickr30K Entities~\cite{plummer2017flickr30kentities}.
+The complete dataset-specific construction procedures are described in Appendix~\ref{app:visual_fact_construction}.
+
+
+% =========================================================
+% B. OFFLINE INDEXING
+% =========================================================
+
+\subsection{Offline Indexing}
+\label{subsec:offline_indexing}
+
+The offline indexing stage prepares the candidate representations required by both retrieval and visual fact selection.
+Because these representations depend only on the retrieval corpus, they are computed once before interaction and reused throughout the retrieval session.
+
+For each candidate image $I_i$, RAIR-VF computes its image representation as:
+\begin{equation}
+    \mathbf{v}_i
+    =
+    E_{\mathrm{img}}(I_i).
+\end{equation}
+
+The embedding $\mathbf{v}_i$ represents the visual content of candidate $c_i$ in the shared vision--language embedding space.
+
+The corresponding textual description $d_i$ is encoded as:
+\begin{equation}
+    \mathbf{u}_i
+    =
+    E_{\mathrm{text}}(d_i).
+\end{equation}
+
+The description embedding $\mathbf{u}_i$ provides a textual representation of the candidate and is later used together with the image embedding $\mathbf{v}_i$ during fused candidate retrieval.
+The image and description representations therefore provide two complementary views of the same candidate.
+
+Each visual fact is also encoded during offline indexing.
+For every $f_{i,k}\in\mathcal{F}_i$, its fact representation is computed as:
+\begin{equation}
+    \mathbf{h}_{i,k}
+    =
+    E_{\mathrm{text}}(f_{i,k}).
+\end{equation}
+
+Unlike $\mathbf{v}_i$ and $\mathbf{u}_i$, which are used directly for candidate retrieval, the fact embedding $\mathbf{h}_{i,k}$ is primarily used by QVFS to measure semantic correspondence between the rewritten query and the individual visual fact.
+
+The indexed representation associated with candidate $c_i$ can therefore be summarized as:
+\begin{equation}
+    \left(
+        I_i,
+        d_i,
+        \mathcal{F}_i,
+        \mathbf{v}_i,
+        \mathbf{u}_i,
+        \{\mathbf{h}_{i,k}\}
+    \right).
+\end{equation}
+
+Pre-computing these candidate representations separates corpus-dependent processing from the online interaction loop.
+During retrieval, the system can therefore reuse the stored image, textual-description, and visual fact representations without recomputing them at every interaction turn.
+
+
+% =========================================================
+% C. DIALOGUE-AWARE CANDIDATE RETRIEVAL
+% =========================================================
 
 \subsection{Dialogue-Aware Candidate Retrieval}
 \label{subsec:dialogue_retrieval}
 
-For each candidate $c_i=(I_i,d_i,\mathcal{F}_i)$, we compute an image embedding $\mathbf{v}_i=E_{\mathrm{img}}(I_i)$ and a caption embedding $\mathbf{u}_i=E_{\mathrm{text}}(d_i)$. Each visual fact $f_{i,k}\in\mathcal{F}_i$ is also encoded as $\mathbf{h}_{i,k}=E_{\mathrm{text}}(f_{i,k})$. The image embedding is used for initial candidate retrieval, while the caption and visual fact representations provide candidate-level evidence for QVFS and LLM-based diagnosis.
+In an interactive retrieval setting, the user's current intent may depend on information expressed across several previous turns.
+A follow-up query may introduce a new attribute, modify an earlier constraint, remove an undesired condition, or implicitly refer to information already established in the dialogue.
+Using only the most recent user utterance may therefore provide an incomplete representation of the current retrieval intent.
 
-Given the dialogue context $\mathcal{H}_t$, the proposed RAIR-VF rewrites it into a self-contained query $q_t=\mathrm{Rewrite}(\mathcal{H}_t)$ and encodes it as $\mathbf{q}_t=E_{\mathrm{text}}(q_t)$. RAIR-VF retrieves the top-$K$ candidates by comparing the query embedding with the image embeddings as:
+RAIR-VF addresses this issue by rewriting the accumulated dialogue context into a self-contained retrieval-oriented query as:
 \begin{equation}
-    \mathcal{C}_t =
-    \operatorname{Top}_{K, c_i \in \mathcal{D}}
-    \operatorname{sim}(\mathbf{q}_t, \mathbf{v}_i),
+    q_t
+    =
+    \mathrm{Rewrite}(\mathcal{H}_t).
 \end{equation}
-where $\operatorname{sim}(\cdot,\cdot)$ denotes cosine similarity. Each retrieved candidate contains its image, caption, visual facts, and their corresponding representations.
+
+The rewritten query $q_t$ consolidates the active visual constraints represented in $\mathcal{H}_t$ into a single textual expression suitable for retrieval.
+This step allows the retrieval model to operate on a compact representation of the current intent while preserving information introduced through previous interaction turns.
+The main instructions used for dialogue-aware query rewriting are provided in Appendix~\ref{app:prompts}.
+
+The rewritten query is then encoded into the shared vision--language embedding space as:
+\begin{equation}
+    \mathbf{q}_t
+    =
+    E_{\mathrm{text}}(q_t).
+\end{equation}
+
+The resulting query embedding $\mathbf{q}_t$ lies in the same representation space as the pre-computed candidate image and textual-description embeddings.
+
+For each candidate $c_i\in\mathcal{D}$, the image-level similarity is computed as:
+\begin{equation}
+    s^{\mathrm{img}}_{i,t}
+    =
+    \operatorname{sim}
+    (\mathbf{q}_t,\mathbf{v}_i).
+\end{equation}
+
+The description-level similarity is computed as:
+\begin{equation}
+    s^{\mathrm{desc}}_{i,t}
+    =
+    \operatorname{sim}
+    (\mathbf{q}_t,\mathbf{u}_i).
+\end{equation}
+
+Here, $\mathbf{v}_i$ and $\mathbf{u}_i$ denote the pre-computed image and textual-description embeddings of candidate $c_i$, respectively.
+The two similarity signals capture complementary aspects of candidate relevance.
+The image-level score directly compares the rewritten textual query with the visual representation of the candidate, while the description-level score measures correspondence with the candidate's textual description.
+
+The two retrieval signals are combined using image--description fusion as:
+\begin{equation}
+    s_{i,t}
+    =
+    \lambda
+    s^{\mathrm{img}}_{i,t}
+    +
+    (1-\lambda)
+    s^{\mathrm{desc}}_{i,t},
+\end{equation}
+where $\lambda\in[0,1]$ controls the relative contribution of the image-level and description-level similarities.
+
+This formulation also naturally includes the two single-modality retrieval settings.
+When $\lambda=1$, the retrieval score reduces to image-only similarity, whereas $\lambda=0$ corresponds to description-only retrieval.
+These retrieval variants are evaluated experimentally in Section~\ref{sec:experiments}.
+
+The fused score $s_{i,t}$ is computed for every candidate in $\mathcal{D}$.
+All candidates are ranked according to this score, thereby preserving a full-corpus ranking for retrieval evaluation.
+The subset of top-ranked candidates retained for the subsequent interaction stages is defined as:
+\begin{equation}
+    \mathcal{C}_t
+    =
+    \operatorname{TopK}_{c_i\in\mathcal{D}}
+    \left(
+        s_{i,t};
+        K_c
+    \right),
+\end{equation}
+where $K_c$ denotes the number of top-ranked candidates passed to QVFS and the subsequent candidate-grounded reasoning stage.
+
+This separation between full-corpus ranking and candidate-grounded processing is important to RAIR-VF.
+Retrieval evaluation is performed using the ranking over the complete search corpus, while only the top-ranked candidate set $\mathcal{C}_t$ is used as evidence for query refinement.
+The visual facts associated with the candidates in $\mathcal{C}_t$ are subsequently processed by QVFS.
+
+
+% =========================================================
+% D. QUERY-AWARE VISUAL FACT SELECTION
+% =========================================================
 
 \subsection{Query-Aware Visual Fact Selection (QVFS)}
 \label{subsec:qvfs}
 
-A retrieved candidate may contain many visual facts, but only a few are useful for judging its relevance to the current query. To reduce irrelevant evidence before LLM reasoning, we introduce QVFS, which selects compact query-relevant and discriminative facts for each candidate.
+Each retrieved candidate may be associated with multiple visual facts describing different aspects of its visual content.
+However, the usefulness of these facts depends on the current retrieval state.
+Some facts may directly correspond to constraints already expressed in $q_t$, while others may provide additional information that helps distinguish visually similar candidates.
+At the same time, some facts may be redundant, overly common among the retrieved candidates, weakly informative, or inconsistent with explicit query constraints.
 
-Given $q_t$, a retrieved candidate $c_i \in \mathcal{C}_t$, and its fact set $\mathcal{F}_i$, QVFS ranks all facts by their query-aware scores and selects the top-$m$ facts as
+Providing all available visual facts directly to the LLM would treat these facts as equally informative and may introduce unnecessary or distracting evidence.
+RAIR-VF therefore introduces Query-Aware Visual Fact Selection (QVFS), which evaluates candidate facts according to their usefulness with respect to the current query and retrieved candidate set.
+QVFS combines four complementary signals: semantic similarity, lexical overlap, candidate-level discriminativeness, and contradiction information.
+
+Given the rewritten query $q_t$, a retrieved candidate $c_i\in\mathcal{C}_t$, and its visual fact set $\mathcal{F}_i$, QVFS selects the top-$m$ visual facts as:
 \begin{equation}
-    \mathcal{S}_i =
-    \operatorname*{arg\,top}_{m;\, f_{i,k} \in \mathcal{F}_i}
-    \operatorname{score}(f_{i,k} \mid q_t, \mathcal{C}_t),
+    \mathcal{S}_i
+    =
+    \operatorname*{arg\,top}_{m;\,f_{i,k}\in\mathcal{F}_i}
+    \operatorname{score}
+    (f_{i,k}\mid q_t,\mathcal{C}_t).
 \end{equation}
-where $\operatorname*{arg\,top}_{m}$ returns the set of $m$ facts with the highest scores, and $\mathcal{S}_i$ denotes the selected evidence set for candidate $c_i$. The score considers query relevance, lexical matching, candidate-level discriminativeness, and query--fact contradiction.
+
+Here, $\mathcal{S}_i\subseteq\mathcal{F}_i$ denotes the selected evidence set for candidate $c_i$.
+The selection is performed independently for each $c_i\in\mathcal{C}_t$.
+Consequently, every retrieved candidate contributes its own compact evidence set rather than participating in a single global fact selection process.
 
 The QVFS scoring function is defined as:
 \begin{equation}
 \begin{aligned}
-\operatorname{score}(f_{i,k} \mid q_t, \mathcal{C}_t)
-=&\ \alpha\,\operatorname{sim}_{\mathrm{text}}(q_t, f_{i,k})
-+\beta\,\operatorname{overlap}(q_t, f_{i,k}) \\
-&+\gamma\,\operatorname{disc}(f_{i,k}, \mathcal{C}_t)
--\delta\,\operatorname{contra}(f_{i,k}, q_t),
+\operatorname{score}
+(f_{i,k}\mid q_t,\mathcal{C}_t)
+={}&\
+\alpha\,
+\operatorname{sim}_{\mathrm{text}}
+(q_t,f_{i,k})
+\\
+&+
+\beta\,
+\operatorname{overlap}
+(q_t,f_{i,k})
+\\
+&+
+\gamma\,
+\operatorname{disc}
+(f_{i,k},\mathcal{C}_t)
+\\
+&-
+\delta\,
+\operatorname{contra}
+(f_{i,k},q_t),
 \end{aligned}
 \label{eq:qvfs_score}
 \end{equation}
-where $\alpha$, $\beta$, $\gamma$, and $\delta$ are weighting coefficients.
+where $\alpha$, $\beta$, $\gamma$, and $\delta$ control the contributions of semantic similarity, lexical overlap, discriminativeness, and contradiction, respectively.
+
+All four component signals are defined on a common $[0,1]$ scale before weighting.
+Semantic similarity, lexical overlap, and discriminativeness contribute positively to the QVFS score, while contradiction is applied as a penalty.
+The resulting weighted score is used exclusively to rank visual facts within each candidate and is therefore not required to lie in $[0,1]$.
+
 
 \subsubsection{Semantic Similarity}
 \label{subsubsec:semantic_similarity}
 
-The semantic similarity term measures the meaning-level relevance between the rewritten query and a visual fact. We compute it using normalized text-embedding similarity as:
+The semantic similarity component measures meaning-level correspondence between the rewritten query $q_t$ and visual fact $f_{i,k}$.
+Its purpose is to capture related visual concepts even when the query and fact do not use identical surface expressions.
+
+The rewritten query $q_t$ and visual fact $f_{i,k}$ are represented by the corresponding text embeddings $\mathbf{q}_t$ and $\mathbf{h}_{i,k}$ obtained in the preceding stages.
+The semantic similarity term is computed as:
 \begin{equation}
-\operatorname{sim}_{\mathrm{text}}(q_t, f_{i,k})
-=
-\frac{
-\cos\left(E_{\mathrm{text}}(q_t), E_{\mathrm{text}}(f_{i,k})\right) + 1
-}{2}.
+    \operatorname{sim}_{\mathrm{text}}
+    (q_t,f_{i,k})
+    =
+    \frac{
+        \cos
+        (\mathbf{q}_t,\mathbf{h}_{i,k})
+        +1
+    }{2}.
 \end{equation}
 
-\noindent
-This term allows QVFS to select facts that are semantically related to the query even when they do not share identical surface words.
+Because cosine similarity lies in $[-1,1]$, the above transformation maps the semantic similarity score to $[0,1]$.
+A larger value indicates stronger semantic correspondence between the current retrieval query and the visual fact.
+This component allows QVFS to capture semantically related expressions even when direct word overlap is limited.
+For example, depending on the underlying embedding representation, a query containing ``resting'' may remain semantically related to a visual fact describing ``lying down.''
+
 
 \subsubsection{Lexical Overlap}
 \label{subsubsec:lexical_overlap}
 
-The lexical overlap term captures direct keyword-level matching between the rewritten query and a visual fact as:
+Semantic similarity captures meaning-level correspondence, but explicit user constraints may also be expressed through directly matching words or phrases.
+QVFS therefore includes a lexical overlap component that measures direct correspondence between normalized content in the rewritten query and candidate fact.
+
+The lexical overlap score is defined as:
 \begin{equation}
-\operatorname{overlap}(q_t, f_{i,k})
-=
-\frac{|T(q_t) \cap T(f_{i,k})|}{|T(q_t)|},
+    \operatorname{overlap}
+    (q_t,f_{i,k})
+    =
+    \frac{
+        |T(q_t)\cap T(f_{i,k})|
+    }{
+        |T(q_t)|
+    },
 \end{equation}
-where $T(\cdot)$ denotes the set of normalized tokens or phrases. This term naturally helps preserve explicit user constraints, such as object names, attributes, actions, or scene keywords.
+where $T(\cdot)$ denotes the set of normalized tokens or phrases extracted from the corresponding text.
+
+The resulting value lies in $[0,1]$.
+A larger value indicates that a greater proportion of the normalized query content is explicitly represented in the visual fact.
+The lexical component therefore complements semantic similarity by emphasizing visual constraints such as object names, attributes, actions, spatial relations, and scene-related terms already expressed in $q_t$.
+
 
 \subsubsection{Discriminativeness}
 \label{subsubsec:discriminativeness}
 
-The discriminativeness term measures how rare a fact is among the retrieved candidates as:
-\begin{equation}
-\operatorname{disc}(f_{i,k}, \mathcal{C}_t)
-=
-\frac{1}{\log|\mathcal{C}_t|}
-\log
-\frac{
-|\mathcal{C}_t|
-}{
-\sum_{c_j \in \mathcal{C}_t}
-\mathbb{I}\left[f_{i,k} \in \mathcal{F}_j\right]
-}.
-\end{equation}
-Here, $\mathbb{I}$ is an indicator function that returns 1 if $F_j$ contains $f_{j, k}$, or 0 otherwise. Thus, a fact receives a higher score when it appears in fewer retrieved candidates.
+Semantic and lexical relevance indicate how strongly a fact corresponds to the current query, but they do not indicate how informative that fact is relative to the other retrieved candidates.
+A fact that occurs frequently throughout $\mathcal{C}_t$ may be highly relevant to the query but provide little information for distinguishing one candidate from another.
+Conversely, a less common fact can provide a stronger candidate-specific cue.
 
-Since $f_{i,k}$ belongs to a retrieved candidate, $1 \leq \sum_{c_j \in \mathcal{C}_t}
-\mathbb{I}\left[f_{i,k} \in \mathcal{F}_j\right] \leq |\mathcal{C}_t|$, so $\operatorname{disc}(f_{i,k}, \mathcal{C}_t) \in [0,1]$. A rare fact among retrieved candidates receives a higher score, while a common fact receives a lower score.
+QVFS therefore incorporates candidate-level discriminativeness.
+Visual facts are compared after token-based normalization rather than through exact raw-string matching.
+Let $\mathcal{N}(\cdot)$ denote the normalization operation applied to an individual visual fact.
+For a candidate fact set $\mathcal{F}_j$, the corresponding normalized fact collection is defined as:
+\begin{equation}
+    \mathcal{N}(\mathcal{F}_j)
+    =
+    \{
+        \mathcal{N}(f)
+        \mid
+        f\in\mathcal{F}_j
+    \}.
+\end{equation}
+
+The candidate-level document frequency of visual fact $f_{i,k}$ within the current retrieved candidate set is computed as:
+\begin{equation}
+    \operatorname{df}
+    (f_{i,k},\mathcal{C}_t)
+    =
+    \sum_{c_j\in\mathcal{C}_t}
+    \mathbb{I}
+    \left[
+        \mathcal{N}(f_{i,k})
+        \in
+        \mathcal{N}(\mathcal{F}_j)
+    \right],
+\end{equation}
+where $\mathbb{I}[\cdot]$ denotes the indicator function.
+
+The quantity $\operatorname{df}(f_{i,k},\mathcal{C}_t)$ therefore counts how many retrieved candidates contain the normalized form of the considered fact.
+Facts shared by many candidates receive a larger document frequency, whereas candidate-specific facts receive a smaller value.
+
+The discriminativeness score is defined using normalized log-inverse document frequency as:
+\begin{equation}
+    \operatorname{disc}
+    (f_{i,k},\mathcal{C}_t)
+    =
+    \frac{
+        \log
+        \left(
+            \dfrac{
+                |\mathcal{C}_t|
+            }{
+                \operatorname{df}
+                (f_{i,k},\mathcal{C}_t)
+            }
+        \right)
+    }{
+        \log|\mathcal{C}_t|
+    }.
+\end{equation}
+
+Because $f_{i,k}$ belongs to at least one candidate in $\mathcal{C}_t$, its candidate-level document frequency is at least one.
+The resulting discriminativeness score therefore lies in $[0,1]$.
+A fact appearing in only a small number of retrieved candidates receives a larger score, whereas a fact common to many candidates receives a smaller score.
+This component encourages QVFS to retain evidence that can help distinguish between otherwise similar retrieved candidates rather than repeatedly selecting generic visual information.
+
 
 \subsubsection{Contradiction Penalty}
 \label{subsubsec:contradiction_penalty}
 
-The contradiction term penalizes visual facts that conflict with the rewritten query. It is defined as:
-\begin{equation}
-\operatorname{contra}(f_{i,k}, q_t)
-=
-\begin{cases}
-1, & \text{if } \mathrm{Contradict}(f_{i,k}, q_t),\\
-0, & \text{otherwise,}
-\end{cases}
-\end{equation}
-where $\mathrm{Contradict}(f_{i,k}, q_t)$ checks whether the fact and the query contain opposite visual concepts. If the fact contradicts the query, the penalty is subtracted from the final QVFS score.
+The preceding QVFS components reward facts that are relevant or informative.
+However, a retrieved candidate may also contain a visual fact that explicitly conflicts with a constraint already expressed in the rewritten query.
+Treating such a fact as positive refinement evidence may redirect the interaction away from the current retrieval intent.
+QVFS therefore incorporates a contradiction penalty.
 
-% In our implementation, we set $\alpha = 0.5$, $\beta = 0.3$, $\gamma = 0.2$, $\delta = 0.5$, and $m = 4$. These values prioritize semantic relevance while still considering lexical matching, candidate-level discriminativeness, and query-fact contradiction.
+For visual fact $f_{i,k}$ and rewritten query $q_t$, the contradiction term is defined as:
+\begin{equation}
+    \operatorname{contra}
+    (f_{i,k},q_t)
+    =
+    \begin{cases}
+        1,
+        &
+        \text{if }
+        \mathrm{Contradict}
+        (f_{i,k},q_t),
+        \\
+        0,
+        &
+        \text{otherwise.}
+    \end{cases}
+\end{equation}
+
+In the current implementation, contradiction detection is rule-based.
+The predicate $\mathrm{Contradict}(f_{i,k},q_t)$ uses a small manually defined collection of opposite attribute and action pairs together with simple negation cues.
+Representative opposite concepts include indoor/outdoor, inside/outside, and sitting/standing.
+The component is therefore designed to identify explicit conflicts covered by these predefined rules rather than perform unrestricted semantic contradiction detection.
+
+The contradiction value lies in $\{0,1\}$.
+When an explicit conflict is detected, the term $-\delta\,\operatorname{contra}(f_{i,k},q_t)$ reduces the overall QVFS score of the corresponding fact.
+Facts that do not express an explicit contradiction receive no penalty.
+Together, the four QVFS components favor evidence that is semantically and lexically related to the current query, informative among the retrieved candidates, and consistent with the active retrieval constraints.
+
+
+% =========================================================
+% E. CANDIDATE-GROUNDED DIAGNOSIS AND REFINEMENT
+% =========================================================
 
 \subsection{Candidate-Grounded Diagnosis and Refinement}
 \label{subsec:diagnosis_refinement}
 
-After QVFS, each retrieved candidate is represented by the selected evidence set $\mathcal{S}_i$ rather than the full visual fact set $\mathcal{F}_i$. we constructs\ a candidate-grounded prompt as:
+After QVFS, each retrieved candidate is represented for reasoning using the compact selected evidence set $\mathcal{S}_i$ rather than the complete visual fact set $\mathcal{F}_i$.
+The purpose of the subsequent stage is to interpret the current retrieval state using evidence grounded in the retrieved candidates and convert this interpretation into actionable refinement suggestions.
+
+At interaction turn $t$, RAIR-VF constructs the candidate-grounded prompt as:
 \begin{equation}
-    \mathcal{P}_t =
+    \mathcal{P}_t
+    =
     \left(
-    \mathcal{H}_t,
-    q_t,
-    \{(I_i, d_i, \mathcal{S}_i)\}_{c_i \in \mathcal{C}_t}
+        \mathcal{H}_t,
+        q_t,
+        \{
+            (I_i,d_i,\mathcal{S}_i)
+        \}_{c_i\in\mathcal{C}_t}
     \right).
 \end{equation}
-The LLM then performs candidate-level diagnosis as:
-\begin{equation}
-    \mathcal{G}_t =
-    \mathrm{LLM}_{\mathrm{diag}}(\mathcal{P}_t),
-\end{equation}
-where $\mathcal{G}_t$ identifies satisfied requirements, missing visual constraints, and possible conflicts with the query.
 
-Based on this diagnosis, we generate refinement suggestions as:
+The prompt combines three complementary sources of information.
+First, $\mathcal{H}_t$ preserves the interaction context accumulated up to the current turn.
+Second, $q_t$ provides a compact representation of the current retrieval intent.
+Third, the retrieved candidates provide grounded evidence through their images $I_i$, textual descriptions $d_i$, and QVFS-selected fact sets $\mathcal{S}_i$.
+This combination allows the reasoning stage to consider both the user's evolving intent and the visual evidence represented by the current retrieval results.
+
+The candidate-grounded diagnosis is obtained as:
 \begin{equation}
-    \mathcal{R}_t =
-    \mathrm{LLM}_{\mathrm{refine}}(\mathcal{H}_t, q_t, \mathcal{G}_t).
+    \mathcal{G}_t
+    =
+    \mathrm{LLM}_{\mathrm{diag}}
+    (\mathcal{P}_t).
 \end{equation}
-The user may accept, reject, or modify these suggestions to produce the next query $Q_{t+1}$, and the dialogue context is updated as:
+
+The diagnosis summarizes the relationship between the current retrieval intent and the candidate evidence.
+In particular, it identifies visual requirements already supported by the retrieved candidates, aspects that remain insufficiently specified and may help narrow the search, and potential conflicts between the query and the candidate evidence.
+The candidate set may contain distractors, so the diagnosis is used to identify grounded refinement directions rather than treating every observed candidate detail as a property of the intended target.
+
+Based on the resulting diagnosis, RAIR-VF generates refinement suggestions as:
+\begin{equation}
+    \mathcal{R}_t
+    =
+    \mathrm{LLM}_{\mathrm{refine}}
+    (\mathcal{H}_t,q_t,\mathcal{G}_t).
+\end{equation}
+
+The suggestion set $\mathcal{R}_t$ contains concise candidate-grounded refinement options for the subsequent interaction turn.
+Depending on the current retrieval state, a refinement may introduce a missing object, specify an attribute or action, clarify a spatial relation or scene property, or revise an ambiguous visual constraint.
+In the implementation used in this work, three refinement suggestions are generated at each interaction turn.
+The main prompt instructions for diagnosis and refinement generation are summarized in Appendix~\ref{app:prompts}.
+
+The retrieved candidates and refinement suggestions jointly form the system response as:
+\begin{equation}
+    S_t
+    =
+    (\mathcal{C}_t,\mathcal{R}_t).
+\end{equation}
+
+The user can inspect the retrieved candidates and interact with the generated refinement suggestions.
+A suggestion may be accepted directly, modified, rejected, combined with another suggestion, or extended with additional visual information when producing the next query $Q_{t+1}$.
+
+The dialogue context is subsequently updated as:
 \begin{equation}
     \mathcal{H}_{t+1}
     =
-    \mathcal{H}_t \cup \{S_t, Q_{t+1}\}.
+    \mathcal{H}_t
+    \oplus
+    (S_t,Q_{t+1}),
 \end{equation}
-This forms an interactive retrieval loop where selected visual evidence grounds LLM reasoning and guides subsequent query refinement.
+where $\oplus$ denotes appending the new system response and user query to the existing dialogue history.
+
+The updated context $\mathcal{H}_{t+1}$ becomes the input to the dialogue-aware rewriting stage at the next interaction turn.
+This feedback mechanism closes the RAIR-VF interaction loop, allowing retrieval results from one turn to influence the evidence and query refinement used in subsequent turns.
+
+
+% =========================================================
+% F. OVERALL PROCEDURE
+% =========================================================
+
+\subsection{Overall Procedure}
+\label{subsec:overall_procedure}
+
+The complete RAIR-VF pipeline consists of a one-time offline indexing procedure and an iterative online retrieval procedure.
+The offline stage constructs the image, textual-description, and visual fact representations required by candidate retrieval and QVFS.
+The online stage repeatedly rewrites the current dialogue context, ranks the retrieval corpus, selects candidate-grounded visual evidence, performs diagnosis, and generates refinement suggestions.
+
+Procedure~\ref{alg:offline_indexing} summarizes the offline representation and index construction process.
+
+\begin{algorithm}[t]
+\caption{Offline Representation and Index Construction}
+\label{alg:offline_indexing}
+\begin{algorithmic}
+
+\Require Image database
+$\mathcal{D}=\{c_i\}_{i=1}^{|\mathcal{D}|}$,
+image encoder $E_{\mathrm{img}}$,
+text encoder $E_{\mathrm{text}}$
+
+\Ensure Indexed candidate database
+
+\ForAll{$c_i=(I_i,d_i,\mathcal{F}_i)\in\mathcal{D}$}
+
+    \State Compute image representation:
+    \Statex \hspace{1em}
+    $\mathbf{v}_i
+    \gets
+    E_{\mathrm{img}}(I_i)$
+
+    \State Compute textual-description representation:
+    \Statex \hspace{1em}
+    $\mathbf{u}_i
+    \gets
+    E_{\mathrm{text}}(d_i)$
+
+    \ForAll{$f_{i,k}\in\mathcal{F}_i$}
+
+        \State Compute visual fact representation:
+        \Statex \hspace{1em}
+        $\mathbf{h}_{i,k}
+        \gets
+        E_{\mathrm{text}}(f_{i,k})$
+
+    \EndFor
+
+    \State Store
+    $I_i$,
+    $d_i$,
+    $\mathcal{F}_i$,
+    $\mathbf{v}_i$,
+    $\mathbf{u}_i$,
+    and
+    $\{\mathbf{h}_{i,k}\}$
+
+\EndFor
+
+\State \Return Indexed candidate database
+
+\end{algorithmic}
+\end{algorithm}
+
+Procedure~\ref{alg:interactive_retrieval} summarizes the online retrieval and candidate-grounded refinement process.
+At each interaction turn, RAIR-VF first derives a self-contained retrieval query from the accumulated dialogue context.
+The complete retrieval corpus is then ranked using image--description fusion, while only the top-$K_c$ candidates are retained for candidate-grounded processing.
+QVFS independently selects the top-$m$ visual facts associated with each retained candidate.
+The resulting evidence sets are incorporated into candidate-grounded LLM diagnosis, from which refinement suggestions are generated and presented together with the retrieved candidates.
+
+\begin{algorithm}[t]
+\small
+\caption{Interactive Retrieval and Candidate-Grounded Refinement}
+\label{alg:interactive_retrieval}
+\begin{algorithmic}
+
+\Require Indexed database $\mathcal{D}$,
+initial dialogue context $\mathcal{H}_0$,
+candidate-set size $K_c$,
+number of selected facts $m$,
+fusion weight $\lambda$
+
+\Ensure Retrieved candidates $\mathcal{C}_t$
+and refinement suggestions $\mathcal{R}_t$
+
+\For{$t=0,1,2,\ldots$}
+
+    \State Rewrite the dialogue context:
+    \Statex \hspace{1em}
+    $q_t
+    \gets
+    \mathrm{Rewrite}(\mathcal{H}_t)$
+
+    \State Encode the rewritten query:
+    \Statex \hspace{1em}
+    $\mathbf{q}_t
+    \gets
+    E_{\mathrm{text}}(q_t)$
+
+    \State Compute fused retrieval scores for all candidates:
+    \Statex \hspace{1em}
+    $s_{i,t}
+    \gets
+    \lambda\,
+    \operatorname{sim}
+    (\mathbf{q}_t,\mathbf{v}_i)
+    +
+    (1-\lambda)\,
+    \operatorname{sim}
+    (\mathbf{q}_t,\mathbf{u}_i),
+    \quad
+    c_i\in\mathcal{D}$
+
+    \State Rank all candidates in $\mathcal{D}$
+    according to $s_{i,t}$
+
+    \State Select the top-$K_c$ candidates:
+    \Statex \hspace{1em}
+    $\mathcal{C}_t
+    \gets
+    \operatorname{TopK}_{c_i\in\mathcal{D}}
+    (s_{i,t};K_c)$
+
+    \ForAll{$c_i\in\mathcal{C}_t$}
+
+        \State Score all
+        $f_{i,k}\in\mathcal{F}_i$
+        using Eq.~\eqref{eq:qvfs_score}
+
+        \State Select the top-$m$ visual facts:
+        \Statex \hspace{1em}
+        $\mathcal{S}_i
+        \gets
+        \operatorname*{arg\,top}_{m;\,f_{i,k}\in\mathcal{F}_i}
+        \operatorname{score}
+        (f_{i,k}\mid q_t,\mathcal{C}_t)$
+
+    \EndFor
+
+    \State Construct the candidate-grounded prompt:
+    \Statex \hspace{1em}
+    $\mathcal{P}_t
+    \gets
+    \left(
+        \mathcal{H}_t,
+        q_t,
+        \{
+            (I_i,d_i,\mathcal{S}_i)
+        \}_{c_i\in\mathcal{C}_t}
+    \right)$
+
+    \State Perform candidate-grounded diagnosis:
+    \Statex \hspace{1em}
+    $\mathcal{G}_t
+    \gets
+    \mathrm{LLM}_{\mathrm{diag}}
+    (\mathcal{P}_t)$
+
+    \State Generate refinement suggestions:
+    \Statex \hspace{1em}
+    $\mathcal{R}_t
+    \gets
+    \mathrm{LLM}_{\mathrm{refine}}
+    (\mathcal{H}_t,q_t,\mathcal{G}_t)$
+
+    \State Present retrieved candidates and suggestions:
+    \Statex \hspace{1em}
+    $S_t
+    \gets
+    (\mathcal{C}_t,\mathcal{R}_t)$
+
+    \If{the user stops the interaction}
+
+        \State \Return
+        $\mathcal{C}_t,\mathcal{R}_t$
+
+    \EndIf
+
+    \State Receive the next user query $Q_{t+1}$
+
+    \State Update the dialogue context:
+    \Statex \hspace{1em}
+    $\mathcal{H}_{t+1}
+    \gets
+    \mathcal{H}_t
+    \oplus
+    (S_t,Q_{t+1})$
+
+\EndFor
+
+\end{algorithmic}
+\end{algorithm}
+
+The two procedures operate at different stages but share the same indexed candidate representation.
+Offline indexing is independent of the interaction history and is performed once for the retrieval corpus.
+The online procedure is conditioned on the evolving dialogue state and repeats until the interaction terminates.
+
+At every interaction turn, the complete corpus is ranked to preserve the full retrieval result required for evaluation, while only the top-ranked candidate set is used as evidence for subsequent refinement.
+The selected candidate evidence therefore connects retrieval and interaction within a single iterative process.
+Retrieved candidates affect not only the current ranking but also the visual information from which the next refinement suggestions are generated.

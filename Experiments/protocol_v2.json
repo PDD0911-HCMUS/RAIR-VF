@@ -1,0 +1,138 @@
+{
+  "protocol_id": "rair-benchmark-v2",
+  "status": "specification_only_not_yet_wired_into_e3",
+  "pipeline_figure": "Images/miru_poster_9.png",
+  "manifest_audit": "results/protocol_v2/manifest_audit.json",
+  "confirmed_user_choices": {
+    "primary_initial_query": "official_benchmark_caption",
+    "secondary_initial_query": "vlm_generated_from_target_image",
+    "gemma_candidate_inputs": "textual_captions_and_visual_facts_only",
+    "candidate_images_in_figure_D": "user_display_not_gemma_image_inputs"
+  },
+  "tracks": [
+    {
+      "id": "visdial_interactive_primary",
+      "dataset": "visdial",
+      "role": "primary_interactive_comparison",
+      "query_manifest": "datasets/VisDial/protocol_v2/queries_val_2064.json",
+      "gallery_manifest": "datasets/VisDial/protocol_v2/gallery_50k.json",
+      "expected_distinct_target_images": 2064,
+      "expected_query_episodes": 2064,
+      "expected_gallery_images": 50000,
+      "max_refinement_turns": 10,
+      "manifest_alignment": "exact_released_ChatIR_PlugIR_manifests_referenced_by_ImageScope",
+      "whole_method_protocol_equivalence_claimed": false
+    },
+    {
+      "id": "flickr_interactive_secondary",
+      "dataset": "flickr30k",
+      "role": "supplementary_large_gallery_interactive_evaluation",
+      "query_manifest": "datasets/Flickr/protocol_v2/queries_imagescope_test_5000.json",
+      "gallery_manifest": "datasets/Flickr/protocol_v2/gallery_full_31783.json",
+      "expected_distinct_target_images": 1000,
+      "expected_query_episodes": 5000,
+      "expected_gallery_images": 31783,
+      "max_refinement_turns": 10,
+      "manifest_alignment": "ImageScope_query_captions_and_explicit_full_Entities_gallery",
+      "exact_chatir_flickr_gallery_equivalence_verified": false,
+      "equivalent_to_imagescope_flickr_TIR": false
+    },
+    {
+      "id": "flickr_TIR_optional_control",
+      "dataset": "flickr30k",
+      "role": "optional_single_shot_control_not_interactive_evaluation",
+      "query_manifest": "datasets/Flickr/protocol_v2/queries_imagescope_test_5000.json",
+      "gallery_manifest": "datasets/Flickr/protocol_v2/gallery_imagescope_test_1000.json",
+      "expected_distinct_target_images": 1000,
+      "expected_query_episodes": 5000,
+      "expected_gallery_images": 1000,
+      "max_refinement_turns": 0,
+      "manifest_alignment": "ImageScope_Flickr_TIR_query_and_gallery_manifests"
+    }
+  ],
+  "retrieval": {
+    "backbones": {
+      "clip": "openai/clip-vit-base-patch32",
+      "siglip": "google/siglip-base-patch16-224"
+    },
+    "embedding_precision": "float32",
+    "normalize_each_encoder_output_L2": true,
+    "strategies": ["image", "caption", "fusion"],
+    "fusion_alpha": 0.9,
+    "fusion_score_calibration": "none_report_raw_score_distributions",
+    "ranking": "exact_full_gallery_scores",
+    "renormalize_weighted_fused_vector": false,
+    "logged_top_results": 100,
+    "target_rank": "exact_full_gallery_not_censored_at_logged_top_results",
+    "old_top200_pool_approximation_is_primary": false
+  },
+  "qvfs": {
+    "evidence_top_k": 50,
+    "fact_top_m": 4,
+    "discriminativeness_context": "same_50_evidence_candidates_before_selection",
+    "weights": {"semantic": 0.5, "lexical": 0.3, "discriminative": 0.2, "contradiction": 0.5},
+    "contradiction_version": "requires_versioned_fix_and_tests_before_full_runs",
+    "all_facts_definition": "all_facts_in_the_frozen_indexed_fact_set_no_hidden_prompt_slicing"
+  },
+  "metadata": {
+    "source": "uniform_offline_image_only_VLM_for_all_gallery_images",
+    "generator_model": "Qwen/Qwen2.5-VL-7B-Instruct",
+    "generator_precision": "bfloat16",
+    "max_indexed_facts_per_image": 12,
+    "query_captions_available_to_generator": false,
+    "target_roles_or_ranks_available_to_generator": false,
+    "use_benchmark_QA_or_query_captions_in_indexed_text": false,
+    "requires_new_metadata_version_and_documentation": true
+  },
+  "reasoning": {
+    "model": "google/gemma-3-12b-it",
+    "precision": "bfloat16",
+    "candidate_image_inputs": 0,
+    "target_image_input": false,
+    "candidate_text_inputs": 50,
+    "maximum_selected_candidate_fact_entries": 200,
+    "serialize_each_selected_fact_once_per_candidate": true,
+    "joint_diagnosis_and_suggestions_call": true,
+    "suggestion_count": 3,
+    "rewrite_max_output_tokens": 128,
+    "reasoning_max_output_tokens": 512,
+    "compose_max_output_tokens": 128
+  },
+  "user_simulator": {
+    "model": "Qwen/Qwen2.5-VL-7B-Instruct",
+    "precision": "bfloat16",
+    "target_image_input": true,
+    "candidate_image_inputs": 0,
+    "candidate_text_evidence_count": 3,
+    "system_suggestions_input": true,
+    "target_rank_input": false,
+    "max_output_tokens": 512,
+    "temperature": 0,
+    "reuse_feedback_across_different_methods": false
+  },
+  "evaluation": {
+    "primary_metric": "cumulative_success_at_10",
+    "secondary_metrics": ["pointwise_hit_at_10", "pointwise_hit_at_20", "pointwise_hit_at_50", "full_gallery_MRR"],
+    "stop_on_hit_k": 10,
+    "stopped_session_state": "absorbing_final_query_and_rank",
+    "main_report_turns": [0, 1, 2, 3, 4, 5],
+    "extended_report_turns": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    "bootstrap_unit": "target_image_id",
+    "filter_samples_based_on_retrieval_outcome": false,
+    "silently_exclude_failed_episodes": false,
+    "seed": 42
+  },
+  "required_preflight": [
+    "validate_manifest_counts_and_hashes",
+    "validate_unique_query_ids_and_gallery_image_ids",
+    "validate_all_targets_are_in_the_specified_gallery",
+    "validate_image_and_metadata_coverage_for_targets_and_distractors",
+    "validate_matching_embedding_model_revision_precision_and_preprocessing",
+    "validate_no_benchmark_query_text_was_used_to_generate_candidate_metadata",
+    "validate_exact_target_rank_and_metric_definitions",
+    "validate_50_candidates_in_the_actual_gemma_prompt",
+    "validate_fact_counts_and_no_undocumented_truncation",
+    "profile_input_output_tokens_warm_latency_and_peak_VRAM",
+    "freeze_input_context_ceiling_and_failure_policy_before_full_runs"
+  ]
+}

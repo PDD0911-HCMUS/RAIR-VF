@@ -1,27 +1,74 @@
-keys.txt
-
-datasets/MSCOCO
-datasets/VG
-datasets/VisDial
-
-__pycache__
-
-uploads
-
-Entities/schemas/*
-Entities/schemas
-Entities/entities.py
-RetrievalSystemTraffic.sql
-
-datasets/imageDemo
-
+# Credentials and machine-specific settings.
 *.key
+*.env
+/keys.txt
+/.env
+/.vscode/
+/.devcontainer/devcontainer.env
 
-.vscode
-problem_report.txt
-hit_at_k_blip2_results_100_t5.jsonl
-hit_at_k_blip2_results.json
+# Raw datasets; keep the Python builders under datasets/ in Git.
+/datasets/MSCOCO
+/datasets/VG
+/datasets/VisDial
+/datasets/Flickr
+/datasets/imageDemo
 
+# Generated outputs and local research media. Files remain on disk.
+/Images/
+/logs/
+/results/
+/uploads/
+/docs/*.png
+/docs/*.pdf
+/docs/*.svg
+/docs/*.jpg
+/docs/*.jpeg
+/docs/*.webp
+/*.pdf
+/*.xlsx
+/log_tmp.*
+/simulate.txt
+/simualte.txt
+/problem_report.txt
+
+# Environment, caches, and generated schema files.
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+env/
+.cache/
+.pytest_cache/
+.mypy_cache/
+/Entities/schemas/
+
+# Root-level DB backups, archives, and manuscript build products.
+/*.sql
+/*.dump
+/*.backup
+*.zip
+*.tar
+*.tar.gz
+*.7z
+*.rar
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+
+# Generated result JSON; explicitly preserve source configuration/examples.
 *.json
 !.devcontainer/devcontainer.json
-/.devcontainer/devcontainer.env
+!Experiments/protocol_v2.json
+!Routers/output_expect.json
+/e1_*.jsonl
+/e2_*.jsonl
+/e3_*.jsonl
+/hit_at_k_blip2_results*.jsonl

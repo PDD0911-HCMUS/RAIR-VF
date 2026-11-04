@@ -1,0 +1,2 @@
+*.sh text eol=lf
+*.rsync-filter text eol=lf
