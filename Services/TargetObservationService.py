@@ -4,6 +4,7 @@ import mimetypes
 import os
 import re
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -33,6 +34,7 @@ class TargetObservationService:
         device: str = "cuda",
         dtype: str = "bfloat16",
         local_files_only: bool = True,
+        revision: Optional[str] = None,
     ) -> None:
         self.provider = (provider or "none").lower()
         self.model_name = model_name
@@ -41,6 +43,8 @@ class TargetObservationService:
         self.device = device
         self.dtype = dtype
         self.local_files_only = local_files_only
+        self.revision = revision
+        self.last_generation: Dict[str, Any] = {}
         self._openai: Optional[OpenAIService] = None
         self._cache: Dict[str, Dict[str, Any]] = {}
 
@@ -184,6 +188,7 @@ class TargetObservationService:
             str(self.device),
             str(self.dtype),
             bool(self.local_files_only),
+            self.revision,
         )
         cls = self.__class__
         if cls._local_model is None or cls._local_processor is None or cls._local_model_key != key:
@@ -205,11 +210,13 @@ class TargetObservationService:
                         self.model_name,
                         token=token,
                         local_files_only=self.local_files_only,
+                        revision=self.revision,
                     )
                     model = model_cls.from_pretrained(
                         self.model_name,
                         token=token,
                         local_files_only=self.local_files_only,
+                        revision=self.revision,
                         torch_dtype=self._torch_dtype(),
                         device_map=self._device_map(),
                     )
@@ -225,7 +232,8 @@ class TargetObservationService:
         import torch
 
         processor, model = self._load_local_model()
-        image = Image.open(image_path).convert("RGB")
+        with Image.open(image_path) as source:
+            image = source.convert("RGB")
 
         messages = [
             {
@@ -267,8 +275,15 @@ class TargetObservationService:
         if tokenizer is not None and getattr(tokenizer, "eos_token_id", None) is not None:
             generate_kwargs["pad_token_id"] = tokenizer.eos_token_id
 
+        start = time.perf_counter()
         with torch.no_grad():
             output = model.generate(**generate_kwargs)
+
+        self.last_generation = {"input_tokens": input_len,
+                                "output_tokens": int(output.shape[-1]) - input_len,
+                                "max_new_tokens": self.max_output_tokens,
+                                "elapsed_seconds": time.perf_counter() - start,
+                                "model": self.model_name, "revision": self.revision}
 
         if input_len:
             output = output[:, input_len:]

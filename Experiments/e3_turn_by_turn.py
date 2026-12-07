@@ -31,6 +31,7 @@ from Experiments.e2_rair_comparison import (
 )
 from Database.db_session import SessionLocal
 from Services.QVFSService import QVFS
+from Experiments.benchmark_protocol import exact_search, image_coverage, load_track, restrict_gallery
 
 
 logger = logging.getLogger("rair.e3")
@@ -101,6 +102,13 @@ def scenario_samples(scenario: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def load_e3_samples(args: argparse.Namespace) -> tuple[List[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    benchmark = getattr(args, "benchmark", None)
+    if benchmark is not None:
+        samples = benchmark["samples"][args.offset :]
+        if args.limit is not None and args.limit >= 0:
+            samples = samples[: args.limit]
+        return samples, None
+
     if args.scenario:
         scenario = load_scenario(args.scenario)
         samples = scenario_samples(scenario)
@@ -354,17 +362,17 @@ def update_interaction_state(
     kept = dedupe_texts(user_simulation.get("kept_constraints") or [], limit=16)
     added = dedupe_texts(
         (user_simulation.get("added_constraints") or [])
-        + (user_simulation.get("added_target_details") or []),
+        + (user_simulation.get("added_target_details") or [])
+        + ([str(item.get("sug", "")) if isinstance(item, dict) else str(item)
+            for item in user_simulation.get("selected_suggestions", [])]
+           if action in {"accept", "combine"} else []),
         limit=16,
     )
     removed = {item.lower() for item in dedupe_texts(user_simulation.get("removed_details") or [])}
     rejected = dedupe_texts(user_simulation.get("rejected_constraints") or [], limit=16)
     negative = dedupe_texts(user_simulation.get("negative_constraints") or [], limit=16)
 
-    if kept:
-        positive = kept + added
-    else:
-        positive = next_state["positive_constraints"] + added
+    positive = next_state["positive_constraints"] + kept + added
 
     positive = [item for item in positive if item.lower() not in removed]
     positive = [item for item in positive if item.lower() not in {r.lower() for r in rejected}]
@@ -406,11 +414,13 @@ def write_sample_conversation_log(
     log_dir.mkdir(parents=True, exist_ok=True)
     image_id = safe_log_filename(result.get("image_id"))
     dialog_index = safe_log_filename(result.get("dialog_index"))
-    output_path = log_dir / f"{image_id}.json"
+    log_id = safe_log_filename(result["query_id"]) if result.get("query_id") else image_id
+    output_path = log_dir / f"{log_id}.json"
     if output_path.exists():
         output_path = log_dir / f"{image_id}_dialog_{dialog_index}_sample_{sample_index}.json"
 
     payload = {
+        "query_id": result.get("query_id"),
         "image_id": result.get("image_id"),
         "image_path": result.get("image_path"),
         "split": result.get("split"),
@@ -422,6 +432,8 @@ def write_sample_conversation_log(
         "initial_query_latency_ms": result.get("initial_query_latency_ms"),
         "target_observation": result.get("target_observation"),
         "rewritten_query": result.get("rewritten_query"),
+        "error": result.get("error"),
+        "error_type": result.get("error_type"),
         "methods": {},
     }
 
@@ -532,15 +544,10 @@ async def run_method_turns(
         if selection_policy == "llm_user_sim"
         else None
     )
-    current_ids, current_captions, current_scores = service.faiss_search(
-        query_text=current_query,
-        gallery=gallery,
-        top_k=search_depth,
-        retrieval_index=retrieval_index,
-        fusion_alpha=fusion_alpha,
-        fusion_pool_size=fusion_pool_size,
+    log_depth = search_depth if "benchmark_target_positions" in gallery else max(ks)
+    current_ids, current_captions, current_scores, current_rank = retrieve_and_rank(
+        service, gallery, sample, current_query, search_depth, retrieval_index, fusion_alpha, fusion_pool_size,
     )
-    current_rank = compute_rank(current_ids, sample)
     turn_records = [
         {
             "turn": 0,
@@ -548,9 +555,9 @@ async def run_method_turns(
             "rank_change": "initial",
             "interaction_state": interaction_state,
             **metrics_from_rank(current_rank, ks),
-            "top_ids": current_ids[: max(ks)],
-            "top_scores": current_scores[: max(ks)],
-            "top_captions": current_captions[: max(ks)],
+            "top_ids": current_ids[:log_depth],
+            "top_scores": current_scores[:log_depth],
+            "top_captions": current_captions[:log_depth],
         }
     ]
 
@@ -586,9 +593,9 @@ async def run_method_turns(
                 "lost_target": 0,
                 "recovered_target": 0,
                 **metrics_from_rank(current_rank, ks),
-                "top_ids": current_ids[: max(ks)],
-                "top_scores": current_scores[: max(ks)],
-                "top_captions": current_captions[: max(ks)],
+                "top_ids": current_ids[:log_depth],
+                "top_scores": current_scores[:log_depth],
+                "top_captions": current_captions[:log_depth],
             }
             turn_records.append(strip_evidence_if_needed(turn_record, save_evidence))
             break
@@ -611,12 +618,11 @@ async def run_method_turns(
             history=None,
             input=current_query,
             candidate_evidence=evidence,
+            context_state=interaction_state,
         )
-        suggestions = score_oracle_suggestions(
-            reasoning.get("suggestions", []),
-            sample,
-            current_query=current_query,
-        )
+        suggestions = reasoning.get("suggestions", [])
+        if "benchmark_target_positions" not in gallery:
+            suggestions = score_oracle_suggestions(suggestions, sample, current_query=current_query)
 
         user_simulation = None
         selected = None
@@ -665,7 +671,6 @@ async def run_method_turns(
             }
             if interaction_action == "reject" or next_query == current_query:
                 interaction_action = "no_op"
-                next_interaction_state = interaction_state
         else:
             next_interaction_state = interaction_state
             selected = choose_oracle_suggestion(
@@ -693,15 +698,9 @@ async def run_method_turns(
             next_query = current_query
             compose_latency_ms = 0
 
-        next_ids, next_captions, next_scores = service.faiss_search(
-            query_text=next_query,
-            gallery=gallery,
-            top_k=search_depth,
-            retrieval_index=retrieval_index,
-            fusion_alpha=fusion_alpha,
-            fusion_pool_size=fusion_pool_size,
+        next_ids, next_captions, next_scores, next_rank = retrieve_and_rank(
+            service, gallery, sample, next_query, search_depth, retrieval_index, fusion_alpha, fusion_pool_size,
         )
-        next_rank = compute_rank(next_ids, sample)
         turn_record = {
             "turn": turn_id,
             "previous_query": current_query,
@@ -721,9 +720,9 @@ async def run_method_turns(
             "oracle_overlap_threshold": oracle_overlap_threshold,
             **rank_change_metrics(current_rank, next_rank),
             **metrics_from_rank(next_rank, ks),
-            "top_ids": next_ids[: max(ks)],
-            "top_scores": next_scores[: max(ks)],
-            "top_captions": next_captions[: max(ks)],
+            "top_ids": next_ids[:log_depth],
+            "top_scores": next_scores[:log_depth],
+            "top_captions": next_captions[:log_depth],
         }
         turn_records.append(strip_evidence_if_needed(turn_record, save_evidence))
 
@@ -812,6 +811,7 @@ async def evaluate_sample(
         )
 
     return {
+        "query_id": sample.get("query_id"),
         "split": sample.get("split"),
         "dialog_index": sample.get("dialog_index"),
         "image_id": sample.get("image_id"),
@@ -827,7 +827,18 @@ async def evaluate_sample(
     }
 
 
-def summarize_e3(results: List[Dict[str, Any]], methods: List[str], ks: List[int], turns: int) -> Dict[str, Any]:
+def retrieve_and_rank(service, gallery, sample, query, depth, strategy, alpha, pool_size):
+    if "benchmark_target_positions" in gallery:
+        return exact_search(service.embed_texts(query), gallery, sample, depth, strategy, alpha)
+    ids, captions, scores = service.faiss_search(
+        query_text=query, gallery=gallery, top_k=depth, retrieval_index=strategy,
+        fusion_alpha=alpha, fusion_pool_size=pool_size,
+    )
+    return ids, captions, scores, compute_rank(ids, sample)
+
+
+def summarize_e3(results: List[Dict[str, Any]], methods: List[str], ks: List[int], turns: int,
+                 fixed_cohort: bool = False) -> Dict[str, Any]:
     summary: Dict[str, Any] = {
         "num_samples": len(results),
         "methods": {},
@@ -854,20 +865,32 @@ def summarize_e3(results: List[Dict[str, Any]], methods: List[str], ks: List[int
                     item = records[-1]
                 turn_items.append(item)
 
-            if not turn_items:
+            denominator = len(results) if fixed_cohort else len(turn_items)
+            if not denominator:
                 continue
 
             ranks = [item["rank"] for item in turn_items if item.get("rank") is not None]
             turn_summary: Dict[str, Any] = {
-                "num_samples": len(turn_items),
+                "num_samples": denominator,
                 "active_num_samples": len(active_turn_items),
-                "mrr": sum(item.get("mrr", 0.0) for item in turn_items) / len(turn_items),
+                "mrr": sum(item.get("mrr", 0.0) for item in turn_items) / denominator,
                 "mean_rank_found": (sum(ranks) / len(ranks)) if ranks else None,
-                "found_rate": len(ranks) / len(turn_items),
+                "found_rate": len(ranks) / denominator,
             }
             for k in ks:
                 key = f"hit@{k}"
-                turn_summary[key] = sum(item.get(key, 0) for item in turn_items) / len(turn_items)
+                turn_summary[key] = sum(item.get(key, 0) for item in turn_items) / denominator
+
+            if fixed_cohort:
+                completed = sum(bool(result.get("methods", {}).get(method, {}).get("turns")) for result in results)
+                turn_summary["completed_samples"] = completed
+                turn_summary["failed_samples"] = len(results) - completed
+                successes = 0
+                for result in results:
+                    records = result.get("methods", {}).get(method, {}).get("turns", [])
+                    successes += any(item.get("turn", 0) <= turn_id and item.get("rank") is not None
+                                     and item["rank"] <= 10 for item in records)
+                turn_summary["cumulative_success@10"] = successes / denominator
 
             interaction_items = [
                 item for item in active_turn_items if item.get("turn", 0) > 0
@@ -917,17 +940,54 @@ def summarize_e3(results: List[Dict[str, Any]], methods: List[str], ks: List[int
 async def main_async(args: argparse.Namespace) -> None:
     methods = list(args.methods)
     ks = sorted(set(args.k))
-    search_depth = max(args.search_depth, max(ks))
+    search_depth = max(args.search_depth, args.evidence_top_k, max(ks))
     samples, scenario = load_e3_samples(args)
     if not samples:
         raise ValueError("No E3 samples loaded")
+
+    benchmark = getattr(args, "benchmark", None)
+    benchmark_report = None
+    if benchmark is not None:
+        coverage = image_coverage(benchmark["gallery_paths"], Path(args.target_observation_image_root))
+        benchmark_report = {
+            **benchmark["provenance"], "images": coverage,
+            "evaluated_query_episodes": len(samples),
+            "cohort": "complete" if len(samples) == len(benchmark["samples"]) else "pilot_subset",
+            "max_refinement_turns": args.turns,
+            "ranking": "exact_full_gallery",
+            "metric_denominator": "all_attempted_episodes_failures_count_as_zero",
+        }
+        if not coverage["complete"]:
+            raise ValueError(f"Incomplete benchmark image coverage: {json.dumps(coverage)}")
+        logger.warning("Corpus-aligned run; not a certification of full V2 metadata/QVFS readiness or published-dialogue equivalence")
+
+    from Services.VisDialGPTCLIPService import VisDialGPTCLIPService
+
+    embedding_model = args.siglip_model if args.embedding_backend == "siglip" else args.clip_model
+    service = VisDialGPTCLIPService(
+        vlm=embedding_model,
+        device=args.device,
+        reasoning_model=args.local_llm_model if args.llm_provider == "local" else args.reasoning_model,
+        embedding_backend=args.embedding_backend,
+        embedding_mode=args.embedding_mode or args.split,
+        dataset=args.dataset,
+    )
+    gallery = service.build_gallery()
+    if benchmark is not None:
+        gallery = restrict_gallery(gallery, benchmark)
+        if args.benchmark_preflight_only:
+            print(json.dumps({"benchmark": benchmark_report, "embedding_rows": len(gallery["image_id"]),
+                              "models_loaded": False, "full_v2_readiness_certified": False}, indent=2))
+            return
+    overlap = compute_gallery_overlap(samples, gallery)
+    if overlap["overlap"] == 0:
+        logger.warning("No target images were found in the retrieval gallery. Metrics will be 0.")
 
     from Services.LocalLLMService import LocalLLMService
     from Services.OpenAIService import OpenAIService
     from Services.TargetObservationService import TargetObservationService
     from Services.UserSimulationService import UserSimulationService
     from Services.VLMUserSimulationService import VLMUserSimulationService
-    from Services.VisDialGPTCLIPService import VisDialGPTCLIPService
 
     if args.llm_provider == "local":
         llm_service = LocalLLMService(
@@ -939,17 +999,7 @@ async def main_async(args: argparse.Namespace) -> None:
         )
     else:
         llm_service = OpenAIService(model_name=args.reasoning_model)
-
-    embedding_model = args.siglip_model if args.embedding_backend == "siglip" else args.clip_model
-    service = VisDialGPTCLIPService(
-        vlm=embedding_model,
-        device=args.device,
-        openai_service=llm_service,
-        reasoning_model=args.local_llm_model if args.llm_provider == "local" else args.reasoning_model,
-        embedding_backend=args.embedding_backend,
-        embedding_mode=args.split,
-        dataset=args.dataset,
-    )
+    service.openai_service = llm_service
     user_simulator = None
     if args.selection_policy == "llm_user_sim":
         if args.user_sim_provider == "vlm":
@@ -992,11 +1042,6 @@ async def main_async(args: argparse.Namespace) -> None:
             dtype=args.target_observation_dtype,
             local_files_only=not args.target_observation_online,
         )
-    gallery = service.build_gallery()
-    overlap = compute_gallery_overlap(samples, gallery)
-    if overlap["overlap"] == 0:
-        logger.warning("No target images were found in the retrieval gallery. Metrics will be 0.")
-
     results = []
     for index, sample in enumerate(samples, start=1):
         logger.info(
@@ -1035,11 +1080,12 @@ async def main_async(args: argparse.Namespace) -> None:
                 fusion_alpha=args.fusion_alpha,
                 fusion_pool_size=args.fusion_pool_size,
             )
-        except Exception:
+        except Exception as exc:
             if not args.continue_on_error:
                 raise
             logger.exception("Sample failed; recording error and continuing")
             result = {
+                "query_id": sample.get("query_id"),
                 "split": sample.get("split"),
                 "dialog_index": sample.get("dialog_index"),
                 "image_id": sample.get("image_id"),
@@ -1047,6 +1093,7 @@ async def main_async(args: argparse.Namespace) -> None:
                 "base_caption": sample.get("base_caption"),
                 "methods": {},
                 "error": "sample_failed",
+                "error_type": type(exc).__name__,
             }
 
         results.append(result)
@@ -1066,7 +1113,9 @@ async def main_async(args: argparse.Namespace) -> None:
             "scenario": str(args.scenario) if args.scenario else None,
             "scenario_name": scenario.get("scenario_name") if scenario else None,
             "dataset": args.dataset,
-            "split": args.split,
+            "benchmark": benchmark_report,
+            "embedding_mode": args.embedding_mode or args.split,
+            "split": "benchmark_manifest" if benchmark is not None else args.split,
             "limit": args.limit,
             "offset": args.offset,
             "turns": args.turns,
@@ -1104,10 +1153,10 @@ async def main_async(args: argparse.Namespace) -> None:
             "initial_query_source": args.initial_query_source,
             "retrieval_index": args.retrieval_index,
             "fusion_alpha": args.fusion_alpha,
-            "fusion_pool_size": args.fusion_pool_size,
+            "fusion_pool_size": None if benchmark is not None else args.fusion_pool_size,
             "conversation_log_dir": str(args.conversation_log_dir) if args.conversation_log_dir else None,
         },
-        "summary": summarize_e3(results, methods, ks, args.turns),
+        "summary": summarize_e3(results, methods, ks, args.turns, fixed_cohort=benchmark is not None),
         "results": results,
     }
 
@@ -1119,23 +1168,28 @@ async def main_async(args: argparse.Namespace) -> None:
     print(json.dumps(payload["summary"], ensure_ascii=False, indent=2))
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="E3 turn-by-turn RAIR evaluation over multiple interaction turns."
     )
     parser.add_argument("--scenario", type=Path, default=None)
-    parser.add_argument("--dataset", choices=["visdial", "flickr30k"], default="visdial")
+    parser.add_argument("--dataset", choices=["visdial", "flickr30k"], default=None)
+    parser.add_argument("--benchmark-track", choices=["visdial_interactive_primary", "flickr_interactive_secondary", "flickr_TIR_optional_control"])
+    parser.add_argument("--benchmark-preflight-only", action="store_true",
+                        help="Validate manifests, all gallery images, and DB embedding coverage without loading models.")
+    parser.add_argument("--embedding-mode", choices=["train", "val", "test", "all"], default=None)
     parser.add_argument("--split", choices=["train", "val", "test"], default="train")
-    parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--offset", type=int, default=0)
-    parser.add_argument("--turns", type=int, default=5)
+    parser.add_argument("--turns", type=int, default=None,
+                        help="Refinement turns after t=0; default 10 for interactive benchmark tracks, otherwise 5.")
     parser.add_argument("--initial-query-source", choices=["auto", "base_caption", "vlm_user"], default="auto")
     parser.add_argument("--k", type=int, nargs="+", default=[1, 5, 10, 20, 50])
     parser.add_argument("--search-depth", type=int, default=100)
     parser.add_argument("--retrieval-index", choices=["image", "caption", "fusion"], default="image")
-    parser.add_argument("--fusion-alpha", type=float, default=0.7)
+    parser.add_argument("--fusion-alpha", type=float, default=None)
     parser.add_argument("--fusion-pool-size", type=int, default=200)
-    parser.add_argument("--evidence-top-k", type=int, default=10)
+    parser.add_argument("--evidence-top-k", type=int, default=None)
     parser.add_argument("--oracle-overlap-threshold", type=int, default=2)
     parser.add_argument(
         "--methods",
@@ -1201,7 +1255,46 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-jsonl", type=Path, default=None)
     parser.add_argument("--log-level", default="INFO")
     parser.add_argument("--continue-on-error", action="store_true")
-    return parser.parse_args()
+    args = parser.parse_args(argv)
+    args.benchmark = None
+    if args.benchmark_track:
+        args.benchmark = load_track(args.benchmark_track)
+        track = args.benchmark["track"]
+        if args.dataset is not None and args.dataset != track["dataset"]:
+            parser.error("--dataset does not match --benchmark-track")
+        args.dataset = track["dataset"]
+        if args.scenario:
+            parser.error("--scenario cannot override a frozen benchmark query manifest")
+        if args.initial_query_source not in {"auto", "base_caption"}:
+            parser.error("Benchmark tracks require official-caption initialization, not vlm_user")
+        args.initial_query_source = "base_caption"
+        args.turns = track["max_refinement_turns"] if args.turns is None else args.turns
+        if not 0 <= args.turns <= track["max_refinement_turns"]:
+            parser.error("Turn budget exceeds the selected benchmark track")
+        if args.llm_provider != "local" or args.target_observation_provider == "openai":
+            parser.error("Benchmark tracks are local-only; OpenAI providers are disabled")
+        if args.selection_policy != "llm_user_sim" or args.user_sim_provider != "vlm":
+            parser.error("Benchmark tracks require image-grounded local VLM feedback, not an oracle/text simulator")
+        if args.stop_on_hit_k != 10:
+            parser.error("Benchmark tracks use the frozen stop-on-top-10 rule")
+        if args.embedding_mode not in {None, "all"}:
+            parser.error("Benchmark gallery membership follows the manifest, not a DB train/val/test filter")
+        args.embedding_mode = "all"
+        if not args.target_observation_image_root:
+            parser.error("--target-observation-image-root is required for benchmark image coverage checks")
+    elif args.benchmark_preflight_only:
+        parser.error("--benchmark-preflight-only requires --benchmark-track")
+    else:
+        args.dataset = args.dataset or "visdial"
+        args.turns = 5 if args.turns is None else args.turns
+        args.limit = 20 if args.limit is None else args.limit
+    args.evidence_top_k = (50 if args.benchmark else 10) if args.evidence_top_k is None else args.evidence_top_k
+    args.fusion_alpha = (0.9 if args.benchmark else 0.7) if args.fusion_alpha is None else args.fusion_alpha
+    if args.turns < 0 or args.offset < 0 or args.evidence_top_k < 1 or args.search_depth < 1 or any(k < 1 for k in args.k):
+        parser.error("Turns/offset must be nonnegative; K and retrieval depths must be positive")
+    if not 0 <= args.fusion_alpha <= 1:
+        parser.error("--fusion-alpha must be in [0, 1]")
+    return args
 
 
 def main() -> None:

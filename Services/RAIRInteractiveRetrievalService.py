@@ -2,7 +2,7 @@ import logging
 import os
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional
 
 from Services.VisDialGPTCLIPService import VisDialGPTCLIPService
@@ -375,6 +375,7 @@ class RAIRInteractiveRetrievalService:
             history=None,
             input=rewritten_query,
             candidate_evidence=candidate_evidence,
+            context_state=context_state,
         )
         elapsed_ms = int((time.time() - start) * 1000)
 
@@ -429,7 +430,7 @@ class RAIRInteractiveRetrievalService:
         result_top_k: Optional[int] = None,
     ) -> Dict[str, Any]:
         backend = self._normalize_embedding_backend(embedding_backend or self.embedding_backend)
-        model_name = str(embedding_model or self._default_model_for_backend(backend))
+        model_name = self._resolve_embedding_model(backend, embedding_model)
         index = self._normalize_retrieval_index(retrieval_index or self.retrieval_index)
         alpha = self.fusion_alpha if fusion_alpha is None else min(max(float(fusion_alpha), 0.0), 1.0)
         pool_size = self.fusion_pool_size if fusion_pool_size is None else max(int(fusion_pool_size), 1)
@@ -480,10 +481,13 @@ class RAIRInteractiveRetrievalService:
         if not message:
             raise ValueError("message must not be empty")
 
+        session = replace(session, history=list(session.history), feedback_pairs=list(session.feedback_pairs),
+                          pending_suggestions=list(session.pending_suggestions))
+
         if session.turn == 0:
             session.initial_query = message
             session.current_query = message
-        elif session.pending_suggestions:
+        else:
             session.feedback_pairs.append(
                 {
                     "turn": len(session.feedback_pairs) + 1,
@@ -493,6 +497,7 @@ class RAIRInteractiveRetrievalService:
             )
 
         turn = await self._run_rair_turn(session=session, user_message=message)
+        self._sessions[session_id] = session
         return {
             "session_id": session_id,
             "session": self._session_summary(session),

@@ -20,6 +20,9 @@
 - /logs/
 - /results/
 - /uploads/
+- /external/
+- /artifacts/
+- /weights/
 - /docs/*.png
 - /docs/*.pdf
 - /docs/*.svg

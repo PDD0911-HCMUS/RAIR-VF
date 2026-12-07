@@ -1,8 +1,162 @@
 {
   "protocol_id": "rair-benchmark-v2",
-  "status": "specification_only_not_yet_wired_into_e3",
+  "status": "controlled_runner_and_native_adapters_implemented_GPU_pilot_and_data_gates_open",
   "pipeline_figure": "Images/miru_poster_9.png",
   "manifest_audit": "results/protocol_v2/manifest_audit.json",
+  "comparison_design": {
+    "design_id": "rair-controlled-comparison-v1",
+    "status": "CPU_contracts_tested_native_GPU_execution_not_yet_validated",
+    "specification": "docs/comparison_protocol.md",
+    "implementation_audit": "docs/rair_implementation_audit.md",
+    "execution_runbook": "docs/comparison_runbook.md",
+    "runner": "Experiments/run_comparison.py",
+    "source_lock": "Experiments/baseline_sources.py",
+    "native_commits": {
+      "ChatIR": "c62600c90a2260c8cca44c5fb6b37bc3df53c43f",
+      "ImageScope": "7e33f1427bde225c65efb4ae0768403b387c209d",
+      "BLIP": "056a169437371659074aa2732649d5de3bffb4a8"
+    },
+    "direct_comparison_to_published_numbers_authorized": false,
+    "local_large_image_download_authorized": false,
+    "image_download_execution_host": "ginger",
+    "image_sources": {
+      "flickr_imagescope_1k": {
+        "repository": "nlphuji/flickr_1k_test_image_text_retrieval",
+        "revision": "c4a4cdc67b77fce148b45484a067957bf75ec4c3",
+        "archive_url": "https://huggingface.co/datasets/nlphuji/flickr_1k_test_image_text_retrieval/resolve/c4a4cdc67b77fce148b45484a067957bf75ec4c3/images_flickr_1k_test.zip",
+        "archive_bytes": 140829215,
+        "archive_sha256": "b0fa9970cc1680a9334818b9da151a62024772b72b961e1454eb6e9866dd7cee",
+        "csv_url": "https://huggingface.co/datasets/nlphuji/flickr_1k_test_image_text_retrieval/resolve/c4a4cdc67b77fce148b45484a067957bf75ec4c3/test_1k_flickr.csv",
+        "csv_sha256": "a427bd870759196b9af09ba9cbd3f0a49c6e6a50c7eafcd9001fdd9f81219105"
+      }
+    },
+    "released_dialogues": {
+      "human": {
+        "url": "https://raw.githubusercontent.com/levymsn/ChatIR/main/dialogues/VisDial_v1.0_queries_val.json",
+        "sha256": "6db15734e21df441c932b84cf538ba660350e82dcb18e5d3ab8d0f99691cd210",
+        "raw_path": "datasets/VisDial/protocol_v2/upstream/chatir_VisDial_v1.0_queries_val.json",
+        "manifest_path": "datasets/VisDial/protocol_v2/dialogues_human_2064.json",
+        "records_sha256": "955aa540bc374820116d22192f8a1a19ed80b4680083c28544f94569d241f19a",
+        "role": "primary_shared_fixed_feedback_retrieval_control"
+      },
+      "chatgpt_blip2": {
+        "url": "https://raw.githubusercontent.com/levymsn/ChatIR/main/dialogues/ChatGPT_BLIP2.json",
+        "sha256": "e3a3e3d08aadd6540264d25eca9ef6894ff9364eaa8002ff746e801c151a3cd8",
+        "raw_path": "datasets/VisDial/protocol_v2/upstream/chatir_ChatGPT_BLIP2.json",
+        "manifest_path": "datasets/VisDial/protocol_v2/dialogues_chatgpt_blip2_2064.json",
+        "records_sha256": "229a05313a12ebf56111bd1bebcf682169927e2f6dc0f6e0caaed06a41b37fa6",
+        "role": "secondary_shared_fixed_feedback_condition_not_a_shared_human_dialogue"
+      }
+    },
+    "reference_sources": {
+      "chatir_eval": {
+        "url": "https://raw.githubusercontent.com/levymsn/ChatIR/main/eval.py",
+        "sha256": "9821dc4b274ad64b7bd7e68a2504dba70fff8da4b3a93b6728d9281b1c138c22"
+      },
+      "chatir_baselines": {
+        "url": "https://raw.githubusercontent.com/levymsn/ChatIR/main/baselines.py",
+        "sha256": "bb6fd8d4414fe0a86290acb00e6498beecc9234795dab40725d2353905ecdfe1"
+      },
+      "chatir_readme": {
+        "url": "https://raw.githubusercontent.com/levymsn/ChatIR/main/README.md",
+        "sha256": "7e4e89c7da0c5063f12008ab0df27e3fc13e503b832b23865e4951d981d3fe35"
+      },
+      "imagescope_pipeline": {
+        "url": "https://raw.githubusercontent.com/pengfei-luo/ImageScope/main/imagescope.py",
+        "sha256": "530bb8c1d8c339cd0a01b59bbc49c89b2126fc70b156a50e051abd19d2ffea9d"
+      },
+      "imagescope_data": {
+        "url": "https://raw.githubusercontent.com/pengfei-luo/ImageScope/main/utils/data.py",
+        "sha256": "16ddb9d105c9c994f68b2bcd0863f333cd7ab19b196833969018879fc9e2a2e1"
+      },
+      "imagescope_inference": {
+        "url": "https://raw.githubusercontent.com/pengfei-luo/ImageScope/main/utils/inference_entrypoint_ray.py",
+        "sha256": "bb2c6d714ad0436a90c2699d2d21f16eb4b146afe54f9089c8e081a50e381863"
+      },
+      "imagescope_readme": {
+        "url": "https://raw.githubusercontent.com/pengfei-luo/ImageScope/main/readme.md",
+        "sha256": "5ff13af82f98984ac14ae8369ea6d0041eb36063f6f19e8dc92f429e240d577c"
+      }
+    },
+    "comparison_lanes": {
+      "shared_fixed_feedback": {
+        "dataset_track": "visdial_interactive_primary",
+        "conditions": ["human", "chatgpt_blip2"],
+        "feedback_source": "frozen_released_dialogue_prefix",
+        "rank_trace_turns": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        "early_stop": false,
+        "shared_primary_metric": "cumulative_success@10_from_t0",
+        "additional_native_metric": "cumulative_success@10_from_t1",
+        "rair_label": "RAIR retrieval with fixed feedback",
+        "tests_adaptive_suggestion_quality": false,
+        "native_imagescope_t0_extension_must_be_labeled": true,
+        "runner_implemented": true,
+        "GPU_pilot_passed": false
+      },
+      "controlled_adaptive": {
+        "dataset_track": "visdial_interactive_primary",
+        "feedback_source": "common_local_vlm_with_method_neutral_policy",
+        "initial_query_source": "official_caption",
+        "max_refinement_turns": 10,
+        "user_model": "Qwen/Qwen2.5-VL-7B-Instruct",
+        "target_image_input": true,
+        "candidate_image_inputs": 0,
+        "candidate_description_count": 3,
+        "hidden_target_annotations_input": false,
+        "target_rank_or_identity_input": false,
+        "user_feedback_max_new_tokens": 128,
+        "user_feedback_visible_fact_budget": 1,
+        "common_user_prompt": "You are a user trying to find a target image. Inspect the separately provided target image, your visible conversation, the current search text, the displayed candidate descriptions, and the latest system message. Respond naturally to the system's question or proposals. You may answer, accept a matching detail, correct a mismatch, exclude an incorrect detail, or keep the query unchanged. Give at most one new or corrected visible detail in one short sentence. Do not invent details, infer retrieval rank, or optimize benchmark scores. Return JSON only: {\"feedback\":\"...\",\"intent\":\"answer|add|correct|exclude|reject|no_change\"}.",
+        "reuse_feedback_across_methods": false,
+        "same_seed_schedule_and_initialization": true,
+        "early_stop_top_k": 10,
+        "post_stop_rank_policy": "absorbing_labeled_not_a_new_observation",
+        "native_baseline_changes_must_be_named": true,
+        "adapter_implemented": true,
+        "pilot_completed": false
+      },
+      "imagescope_flickr_TIR": {
+        "dataset_track": "flickr_TIR_optional_control",
+        "feedback_source": "none",
+        "max_refinement_turns": 0,
+        "tests_interaction": false,
+        "native_models_and_versions_must_be_reported": true
+      },
+      "flickr_large_gallery_supplement": {
+        "dataset_track": "flickr_interactive_secondary",
+        "published_chatir_flickr_equivalence_verified": false,
+        "published_imagescope_flickr_equivalence": false,
+        "direct_published_number_comparison_authorized": false
+      }
+    },
+    "metadata_contract": {
+      "generation_status": "not_generated_for_new_benchmark",
+      "generator_inputs": ["candidate_image_pixels"],
+      "job_record_fields": ["image_id", "image_path"],
+      "outputs": ["description", "visual_facts"],
+      "max_facts_per_image": 12,
+      "target_and_distractor_policy": "identical_model_prompt_decoding_and_budget",
+      "official_query_caption_or_future_QA_allowed": false,
+      "human_annotation_only_for_targets_allowed": false,
+      "description_and_fact_source_must_be_separately_recorded": true,
+      "use_same_description_snapshot_across_controlled_text_retrieval_variants": true,
+      "native_baseline_preprocessing_is_a_separate_declared_condition": true,
+      "dataset_manifests_alone_certify_metadata": false
+    },
+    "metadata_job_sha256": {
+      "visdial": "a2ec29e3e2c085e0bd393188dc7b774e8d477244b73b56a8998497acfccd36ff",
+      "flickr30k": "203e2b3550ff37cbcfe338541611809cb07487b47b5e934532673603c28cb13b"
+    },
+    "readiness_gates": {
+      "uniform_metadata_and_image_content_hashes_frozen": false,
+      "embedding_models_revisions_preprocessing_frozen": false,
+      "baseline_checkpoints_and_native_smoke_tests_verified": false,
+      "fixed_feedback_adapters_tested_for_future_information_leaks": true,
+      "adaptive_user_adapter_and_feedback_application_fixed_and_tested": true,
+      "qvfs_and_all_facts_contract_frozen": true,
+      "token_context_latency_and_failure_policy_pilot_passed": false
+    }
+  },
   "confirmed_user_choices": {
     "primary_initial_query": "official_benchmark_caption",
     "secondary_initial_query": "vlm_generated_from_target_image",
@@ -13,9 +167,11 @@
     {
       "id": "visdial_interactive_primary",
       "dataset": "visdial",
-      "role": "primary_interactive_comparison",
+      "role": "shared_corpus_for_separately_registered_fixed_and_adaptive_comparisons",
       "query_manifest": "datasets/VisDial/protocol_v2/queries_val_2064.json",
       "gallery_manifest": "datasets/VisDial/protocol_v2/gallery_50k.json",
+      "query_records_sha256": "9f52ac0a3d4603292acd478efeeb469443a7820a721b010c6464b5a2d531800b",
+      "gallery_records_sha256": "89d0c48891e6694e2f626df4a6e3b82308d216dd944bff77711c50a19f9d0cdf",
       "expected_distinct_target_images": 2064,
       "expected_query_episodes": 2064,
       "expected_gallery_images": 50000,
@@ -29,6 +185,8 @@
       "role": "supplementary_large_gallery_interactive_evaluation",
       "query_manifest": "datasets/Flickr/protocol_v2/queries_imagescope_test_5000.json",
       "gallery_manifest": "datasets/Flickr/protocol_v2/gallery_full_31783.json",
+      "query_records_sha256": "1a96384ab5031a0352e7d679aec67df32995060f02cfc6d14f3bb7614961bfc3",
+      "gallery_records_sha256": "d0ea189ed5d8cb05c83212fcd000e7358e613dac360b2c6ea3ae3bdc9a0d937c",
       "expected_distinct_target_images": 1000,
       "expected_query_episodes": 5000,
       "expected_gallery_images": 31783,
@@ -43,6 +201,8 @@
       "role": "optional_single_shot_control_not_interactive_evaluation",
       "query_manifest": "datasets/Flickr/protocol_v2/queries_imagescope_test_5000.json",
       "gallery_manifest": "datasets/Flickr/protocol_v2/gallery_imagescope_test_1000.json",
+      "query_records_sha256": "1a96384ab5031a0352e7d679aec67df32995060f02cfc6d14f3bb7614961bfc3",
+      "gallery_records_sha256": "07c5655ca27714105efd8abad2d485246a483a961d9bdc90c6c5a945857b6712",
       "expected_distinct_target_images": 1000,
       "expected_query_episodes": 5000,
       "expected_gallery_images": 1000,
@@ -71,7 +231,8 @@
     "fact_top_m": 4,
     "discriminativeness_context": "same_50_evidence_candidates_before_selection",
     "weights": {"semantic": 0.5, "lexical": 0.3, "discriminative": 0.2, "contradiction": 0.5},
-    "contradiction_version": "requires_versioned_fix_and_tests_before_full_runs",
+    "discriminative_version": "log_idf_v2",
+    "contradiction_version": "scoped_v2_lexical_heuristic_not_NLI",
     "all_facts_definition": "all_facts_in_the_frozen_indexed_fact_set_no_hidden_prompt_slicing"
   },
   "metadata": {
@@ -106,7 +267,7 @@
     "candidate_text_evidence_count": 3,
     "system_suggestions_input": true,
     "target_rank_input": false,
-    "max_output_tokens": 512,
+    "max_output_tokens": 128,
     "temperature": 0,
     "reuse_feedback_across_different_methods": false
   },

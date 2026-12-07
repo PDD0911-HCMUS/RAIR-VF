@@ -13,6 +13,9 @@ env/
 .mypy_cache/
 .pytest_cache/
 .cache/
+external/
+artifacts/
+weights/
 OpenAI.key
 huggingface.key
 *.key

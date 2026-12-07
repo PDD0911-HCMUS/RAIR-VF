@@ -1,0 +1,67 @@
+{
+  "schema": "rair_controlled_comparison_v1",
+  "seed": 42,
+  "shared_metadata": "artifacts/visdial_50k_image_only.jsonl",
+  "rair": {
+    "metadata": "artifacts/visdial_50k_image_only.jsonl",
+    "index_root": "artifacts/visdial_50k_siglip",
+    "device": "cuda",
+    "strategy": "fusion",
+    "fusion_alpha": 0.9,
+    "evidence_top_k": 50,
+    "fact_top_m": 4,
+    "use_qvfs": true,
+    "reasoning": {
+      "model": "google/gemma-3-12b-it",
+      "revision": "REPLACE_WITH_IMMUTABLE_40_HEX_COMMIT",
+      "context_window": 16384
+    }
+  },
+  "chatir": {
+    "source_root": "external/ChatIR",
+    "blip_root": "external/BLIP",
+    "checkpoint": "weights/chatir_weights.ckpt",
+    "checkpoint_sha256": "REPLACE_WITH_DOWNLOADED_AUTHOR_CHECKPOINT_SHA256",
+    "bert_tokenizer_revision": "REPLACE_WITH_IMMUTABLE_40_HEX_COMMIT",
+    "cache_root": "artifacts/native_chatir",
+    "batch_size": 32
+  },
+  "imagescope": {
+    "source_root": "external/ImageScope",
+    "cache_root": "artifacts/native_imagescope",
+    "stage3_order": "stable_indices_v2",
+    "models": {
+      "llm_path": {
+        "path": "weights/Meta-Llama-3-8B-Instruct/snapshots/REPLACE_WITH_COMMIT",
+        "revision": "REPLACE_WITH_IMMUTABLE_40_HEX_COMMIT"
+      },
+      "mllm_path": {
+        "path": "weights/paligemma-3b-mix-224/snapshots/REPLACE_WITH_COMMIT",
+        "revision": "REPLACE_WITH_IMMUTABLE_40_HEX_COMMIT"
+      },
+      "img_cap_model_path": {
+        "path": "weights/llava-v1.6-vicuna-7b-hf/snapshots/REPLACE_WITH_COMMIT",
+        "revision": "REPLACE_WITH_IMMUTABLE_40_HEX_COMMIT"
+      },
+      "eval_mllm_path": {
+        "path": "weights/InternVL2-8B/snapshots/REPLACE_WITH_COMMIT",
+        "revision": "REPLACE_WITH_IMMUTABLE_40_HEX_COMMIT"
+      },
+      "clip_path": {
+        "path": "weights/CLIP-ViT-L-14-laion2B-s32B-b82K/snapshots/REPLACE_WITH_COMMIT",
+        "revision": "REPLACE_WITH_IMMUTABLE_40_HEX_COMMIT"
+      }
+    }
+  },
+  "user": {
+    "python": "/usr/bin/python3",
+    "model": "Qwen/Qwen2.5-VL-7B-Instruct",
+    "revision": "REPLACE_WITH_IMMUTABLE_40_HEX_COMMIT"
+  },
+  "questioner": {
+    "python": "/usr/bin/python3",
+    "model": "google/gemma-3-12b-it",
+    "revision": "REPLACE_WITH_IMMUTABLE_40_HEX_COMMIT",
+    "context_window": 16384
+  }
+}

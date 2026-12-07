@@ -1,3 +1,4 @@
+import math
 import re
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -51,6 +52,8 @@ class QVFS:
         delta: float = 0.5,
         stopwords: Optional[set[str]] = None,
         contradiction_pairs: Optional[List[tuple[str, str]]] = None,
+        discriminative_version: str = "log_idf_v2",
+        contradiction_version: str = "scoped_v2",
     ) -> None:
         self.embedding_service = embedding_service
         self.top_m = top_m
@@ -60,6 +63,12 @@ class QVFS:
         self.delta = delta
         self.stopwords = stopwords or self.DEFAULT_STOPWORDS
         self.contradiction_pairs = contradiction_pairs or self.DEFAULT_CONTRADICTION_PAIRS
+        if discriminative_version not in {"log_idf_v2", "linear_v1"}:
+            raise ValueError("Unsupported discriminativeness version")
+        if contradiction_version not in {"scoped_v2", "token_overlap_v1"}:
+            raise ValueError("Unsupported contradiction version")
+        self.discriminative_version = discriminative_version
+        self.contradiction_version = contradiction_version
 
     def tokenize(self, text: Any) -> set[str]:
         return {
@@ -98,6 +107,10 @@ class QVFS:
         return len(query_tokens & fact_tokens) / len(query_tokens)
 
     def contradiction_penalty(self, query_tokens: set[str], fact_tokens: set[str]) -> float:
+        if isinstance(query_tokens, str) and isinstance(fact_tokens, str):
+            if self.contradiction_version == "scoped_v2":
+                return self._scoped_contradiction(query_tokens, fact_tokens)
+            query_tokens, fact_tokens = self.tokenize(query_tokens), self.tokenize(fact_tokens)
         for left, right in self.contradiction_pairs:
             if left in query_tokens and right in fact_tokens:
                 return 1.0
@@ -107,6 +120,59 @@ class QVFS:
         negation_tokens = {"no", "not", "without"}
         if query_tokens & fact_tokens and fact_tokens & negation_tokens:
             return 1.0
+        return 0.0
+
+    def _claims(self, text: str) -> Dict[tuple[str, str], set[bool]]:
+        aliases = {"laying": "lying", "indoors": "indoor", "outdoors": "outdoor"}
+        words = [aliases.get(word, word) for word in re.findall(r"[a-z0-9]+|[.,;!?]", text.lower())]
+        concepts = {aliases.get(word, word) for pair in self.contradiction_pairs for word in pair}
+        ignored = self.stopwords | {"no", "not", "without", "other", "visible", "only"}
+        nouns = [word for word in words if word not in ignored | concepts and len(word) > 2 and word.isalnum()]
+        claims: Dict[tuple[str, str], set[bool]] = {}
+        for index, word in enumerate(words):
+            if word in ignored or not word.isalnum():
+                continue
+            prior = words[max(0, index - 3):index]
+            for boundary in (".", ",", ";", "!", "?"):
+                if boundary in prior:
+                    prior = prior[prior.index(boundary) + 1:]
+            negated = any(cue in prior for cue in ("no", "not", "without"))
+            if "not" in prior and "only" in prior:
+                negated = False
+            anchor = ""
+            if word in {"black", "white"}:
+                following = words[index + 1:index + 5]
+                for value in following:
+                    if not value.isalnum():
+                        break
+                    if value not in ignored | concepts:
+                        anchor = value
+                        break
+            elif word in {"standing", "sitting", "lying", "grass", "floor"}:
+                anchor = nouns[0] if nouns else ""
+            claims.setdefault((word, anchor), set()).add(negated)
+        return claims
+
+    def _scoped_contradiction(self, query: str, fact: str) -> float:
+        """Conservative lexical heuristic, not an NLI or full entity-scope parser."""
+        query_claims, fact_claims = self._claims(query), self._claims(fact)
+        if query_claims == fact_claims:
+            return 0.0
+        for claim in query_claims.keys() & fact_claims.keys():
+            if len(query_claims[claim]) == len(fact_claims[claim]) == 1 and query_claims[claim] != fact_claims[claim]:
+                return 1.0
+        aliases = {"laying": "lying", "indoors": "indoor", "outdoors": "outdoor"}
+        for left, right in self.contradiction_pairs:
+            left, right = aliases.get(left, left), aliases.get(right, right)
+            for (word, anchor), polarity in query_claims.items():
+                opposite = right if word == left else left if word == right else None
+                if opposite is None or polarity != {False}:
+                    continue
+                # Both concepts in one phrase may be compatible, e.g. a black-and-white shirt.
+                if query_claims.get((opposite, anchor)) == {False} or fact_claims.get((word, anchor)) == {False}:
+                    continue
+                if fact_claims.get((opposite, anchor)) == {False}:
+                    return 1.0
         return 0.0
 
     def normalized_fact_key(self, fact: str) -> str:
@@ -138,7 +204,9 @@ class QVFS:
 
         key = self.normalized_fact_key(fact)
         df = max(1, min(num_candidates, fact_df.get(key, 1)))
-        return 1.0 - (df - 1) / max(1, num_candidates - 1)
+        if self.discriminative_version == "linear_v1":
+            return 1.0 - (df - 1) / (num_candidates - 1)
+        return math.log(num_candidates / df) / math.log(num_candidates)
 
     def sim_clip_text(self, query: str, facts: List[str]) -> Dict[str, float]:
         if not facts:
@@ -160,6 +228,7 @@ class QVFS:
         clip_scores: Dict[str, float],
         fact_df: Dict[str, int],
         num_candidates: int,
+        query_text: Optional[str] = None,
     ) -> Dict[str, Any]:
         fact_tokens = self.tokenize(fact)
         components = {
@@ -170,7 +239,8 @@ class QVFS:
                 fact_df=fact_df,
                 num_candidates=num_candidates,
             ),
-            "contradiction": self.contradiction_penalty(query_tokens, fact_tokens),
+            "contradiction": self.contradiction_penalty(query_text, fact) if query_text is not None
+            else self.contradiction_penalty(query_tokens, fact_tokens),
         }
         score = (
             self.alpha * components["clip"]
@@ -208,6 +278,7 @@ class QVFS:
                     clip_scores=clip_scores,
                     fact_df=fact_df,
                     num_candidates=num_candidates,
+                    query_text=query,
                 )
                 for fact in facts
             ]
@@ -234,6 +305,8 @@ class QVFS:
                 else candidate.get("caption", "")
             )
             item["qvfs"] = {
+                "discriminative_version": self.discriminative_version,
+                "contradiction_version": self.contradiction_version,
                 "original_fact_count": len(facts),
                 "selected_fact_count": len(selected_facts),
                 "selected": scored_facts[: self.top_m],

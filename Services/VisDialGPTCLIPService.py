@@ -185,17 +185,12 @@ class VisDialGPTCLIPService:
                 return_tensors="pt"
             ).to(self.device)
 
-        feats = self.model.get_text_features(**inputs)
-        if not torch.is_tensor(feats):
-            if hasattr(feats, "text_embeds") and feats.text_embeds is not None:
-                feats = feats.text_embeds
-            elif hasattr(feats, "pooler_output") and feats.pooler_output is not None:
-                feats = feats.pooler_output
-            elif hasattr(feats, "last_hidden_state") and feats.last_hidden_state is not None:
-                feats = feats.last_hidden_state[:, 0]
-            else:
-                raise TypeError(f"Unsupported CLIP text feature output: {type(feats)!r}")
-        feats = F.normalize(feats, dim=-1)
+        from Services.RetrievalEncoderService import RetrievalEncoderService
+
+        feats = RetrievalEncoderService.pooled_features(self.model, inputs, "text", self.embedding_backend)
+        if feats.ndim != 2 or not torch.isfinite(feats).all() or (feats.norm(dim=-1) == 0).any():
+            raise ValueError("Invalid pooled retrieval features")
+        feats = F.normalize(feats.float(), dim=-1)
 
         return feats.cpu()
 
@@ -208,7 +203,7 @@ class VisDialGPTCLIPService:
                         f'''
                         SELECT "image_path", "caption", "img_em", "cap_em"
                         FROM "{table_name}"
-                        WHERE "mode" = :mode AND "model_name" = :model_name
+                        WHERE (:mode = 'all' OR "mode" = :mode) AND "model_name" = :model_name
                         ORDER BY "ID"
                         '''
                     ),
@@ -222,7 +217,7 @@ class VisDialGPTCLIPService:
                         '''
                         SELECT "image_path", "caption", "img_em", "cap_em"
                         FROM "VisDialSigLIPCapDial"
-                        WHERE "mode" = :mode AND "model_name" = :model_name
+                        WHERE (:mode = 'all' OR "mode" = :mode) AND "model_name" = :model_name
                         ORDER BY "ID"
                         '''
                     ),
@@ -237,7 +232,7 @@ class VisDialGPTCLIPService:
                     VisDialCLIPCapDial.img_em,
                     VisDialCLIPCapDial.cap_em,
                 )
-                .where(VisDialCLIPCapDial.mode == self.embedding_mode)
+                .where(True if self.embedding_mode == "all" else VisDialCLIPCapDial.mode == self.embedding_mode)
                 .order_by(VisDialCLIPCapDial.ID)
             ).all()
 
@@ -663,10 +658,10 @@ class VisDialGPTCLIPService:
                 {
                     "rank": candidate.get("rank"),
                     "caption": candidate.get("caption"),
-                    "visual_facts": (candidate.get("visual_facts") or [])[:6],
-                    "positive_facts": (candidate.get("positive_facts") or [])[:4],
-                    "negative_facts": (candidate.get("negative_facts") or [])[:3],
-                    "uncertain_facts": (candidate.get("uncertain_facts") or [])[:2],
+                    "visual_facts": QVFS.dedupe_keep_order(
+                        fact for field in ("visual_facts", "positive_facts", "negative_facts", "uncertain_facts")
+                        for fact in (candidate.get(field) or [])
+                    ),
                 }
             )
         return compact
@@ -823,7 +818,7 @@ class VisDialGPTCLIPService:
             "suggest": reasoning_result.get("suggestions", []),
         }
 
-    async def reasoning(self, history, input, candidate_evidence):
+    async def reasoning(self, history, input, candidate_evidence, context_state=None):
         """
         Use OpenAI to diagnose retrieved candidates and generate refinements.
         """
@@ -831,6 +826,7 @@ class VisDialGPTCLIPService:
         prompt = self.prompt.reason.format(
             input_query=input,
             db=self._compact_json(prompt_evidence),
+            context=self._compact_json(context_state or {}),
         )
 
         answer = self._get_openai_service().generate_answer(

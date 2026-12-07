@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple, Literal
 
 import torch
 import logging
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
 
 Role = Literal["system", "user", "assistant"]
@@ -25,6 +25,7 @@ class LocalLLMService:
     _tokenizer = None
     _lock = threading.Lock()
     _loaded_model_name = None
+    _loaded_model_key = None
 
     def __init__(
         self,
@@ -34,6 +35,8 @@ class LocalLLMService:
         local_files_only: Optional[bool] = None,
         max_new_tokens: int = 512,
         hf_token: Optional[str] = None,
+        revision: Optional[str] = None,
+        context_window: Optional[int] = None,
     ) -> None:
         self.model_name = model_name
         self.device = device or self._resolve_device()
@@ -45,6 +48,9 @@ class LocalLLMService:
         )
         self.max_new_tokens = max_new_tokens
         self.hf_token = hf_token or self._load_huggingface_token()
+        self.revision = revision
+        self.context_window = context_window
+        self.last_generation: Dict[str, Any] = {}
 
     @staticmethod
     def _load_huggingface_token() -> Optional[str]:
@@ -79,10 +85,11 @@ class LocalLLMService:
 
     def _load(self):
         with self._lock:
+            model_key = (self.model_name, self.device, self.dtype, self.local_files_only, self.revision)
             if (
                 self.__class__._model is not None
                 and self.__class__._tokenizer is not None
-                and self.__class__._loaded_model_name == self.model_name
+                and self.__class__._loaded_model_key == model_key
             ):
                 return self.__class__._tokenizer, self.__class__._model
 
@@ -90,13 +97,22 @@ class LocalLLMService:
                 self.model_name,
                 local_files_only=self.local_files_only,
                 token=self.hf_token,
+                revision=self.revision,
             )
-            model = AutoModelForCausalLM.from_pretrained(
+            config = AutoConfig.from_pretrained(self.model_name, revision=self.revision,
+                                                local_files_only=self.local_files_only, token=self.hf_token)
+            model_class = AutoModelForCausalLM
+            if config.model_type == "gemma3":
+                from transformers import Gemma3ForConditionalGeneration
+
+                model_class = Gemma3ForConditionalGeneration
+            model = model_class.from_pretrained(
                 self.model_name,
                 torch_dtype=self._torch_dtype(),
-                device_map="auto" if self.device == "cuda" else None,
+                device_map={"": 0} if self.device == "cuda" else None,
                 local_files_only=self.local_files_only,
                 token=self.hf_token,
+                revision=self.revision,
             )
             if self.device != "cuda":
                 model = model.to(self.device)
@@ -105,6 +121,7 @@ class LocalLLMService:
             self.__class__._tokenizer = tokenizer
             self.__class__._model = model
             self.__class__._loaded_model_name = self.model_name
+            self.__class__._loaded_model_key = model_key
             return tokenizer, model
 
     @staticmethod
@@ -167,6 +184,12 @@ class LocalLLMService:
         inputs = tokenizer(prompt, return_tensors="pt").to(local_model.device)
         input_tokens = int(inputs["input_ids"].shape[-1])
         output_tokens = int(max_output_tokens or self.max_new_tokens)
+        native_window = getattr(local_model.config, "max_position_embeddings", None)
+        if native_window is None:
+            native_window = getattr(getattr(local_model.config, "text_config", None), "max_position_embeddings", None)
+        ceiling = self.context_window or native_window
+        if ceiling is not None and input_tokens + output_tokens > ceiling:
+            raise ValueError(f"Prompt plus output budget exceeds context ceiling: {input_tokens}+{output_tokens}>{ceiling}; no evidence truncated")
         logger.info(
             "Local LLM generation start model=%s input_tokens=%d max_new_tokens=%d device=%s",
             self.model_name,
@@ -189,6 +212,10 @@ class LocalLLMService:
         elapsed = time.perf_counter() - start
 
         generated_ids = output_ids[0][inputs["input_ids"].shape[-1] :]
+        self.last_generation = {"model": self.model_name, "revision": self.revision,
+                                "input_tokens": input_tokens, "output_tokens": int(generated_ids.shape[-1]),
+                                "max_new_tokens": output_tokens, "elapsed_seconds": elapsed,
+                                "context_ceiling": ceiling}
         text = tokenizer.decode(generated_ids, skip_special_tokens=True).strip()
         logger.info(
             "Local LLM generation done output_tokens=%d elapsed=%.2fs",

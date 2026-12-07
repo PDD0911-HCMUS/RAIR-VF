@@ -22,6 +22,9 @@ rsync -rv --inplace --no-times --no-perms --no-owner --no-group --omit-dir-times
   --exclude='*.pyo' \
   --exclude='.pytest_cache' \
   --exclude='.mypy_cache' \
+  --exclude='/external/' \
+  --exclude='/artifacts/' \
+  --exclude='/weights/' \
   --exclude='OpenAI.key' \
   --exclude='huggingface.key' \
   --exclude='keys.txt' \

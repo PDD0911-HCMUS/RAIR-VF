@@ -31,6 +31,37 @@
 /simualte.txt
 /problem_report.txt
 
+# Local documentation, manuscripts, and reports. Keep files on disk.
+/docs/
+*.md
+*.rst
+*.txt
+*.tex
+*.bib
+*.pdf
+*.doc
+*.docx
+*.rtf
+*.odt
+*.xls
+*.xlsx
+*.ods
+*.ppt
+*.pptx
+*.odp
+*.csv
+*.tsv
+*.jsonl
+
+# Repository guidance and dependency/build inputs are source files.
+!README.md
+!AGENTS.md
+!SKILL.md
+!requirements*.txt
+!CMakeLists.txt
+!LICENSE.txt
+!NOTICE.txt
+
 # Environment, caches, and generated schema files.
 __pycache__/
 *.pyc
@@ -40,6 +71,9 @@ __pycache__/
 venv/
 env/
 .cache/
+/external/
+/artifacts/
+/weights/
 .pytest_cache/
 .mypy_cache/
 /Entities/schemas/
@@ -67,6 +101,7 @@ env/
 *.json
 !.devcontainer/devcontainer.json
 !Experiments/protocol_v2.json
+!Experiments/comparison_config.example.json
 !Routers/output_expect.json
 /e1_*.jsonl
 /e2_*.jsonl

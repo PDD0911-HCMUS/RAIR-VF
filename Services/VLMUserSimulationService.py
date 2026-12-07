@@ -56,11 +56,6 @@ class VLMUserSimulationService(UserSimulationService):
             "current_query": current_query,
             "current_query_constraints": self._extract_query_constraints(current_query),
             "interaction_state": interaction_state or {},
-            "target": {
-                "image_id": sample.get("image_id"),
-                "image_path": sample.get("image_path"),
-                "note": "The target image is provided separately. Do not rely on hidden target annotations.",
-            },
             "system_suggestions": self._compact_vlm_suggestions(suggestions),
             "retrieved_candidate_evidence": self._compact_evidence(candidate_evidence),
             "policy": {
@@ -117,12 +112,12 @@ class VLMUserSimulationService(UserSimulationService):
             "Look at the target image. Use candidate evidence only to understand what "
             "the retrieval system is currently confusing with the target. Candidate "
             "evidence can be wrong for the target. Choose a small useful edit only if it "
-            "would help retrieve the target image. If the target already seems easy to find "
-            "from the current query, reject/no-op. Return valid JSON only.\n"
+            "is supported by the target image. Do not guess retrieval success from the query. "
+            "Reject/no-op only when you have no supported correction or new visible detail. Return valid JSON only.\n"
             "Context:"
             + self._compact_json(context)
             + "\nJSON schema:"
-            "{{"
+            "{"
             "\"action\":\"accept|edit|combine|reject|add_detail|remove_detail\","
             "\"selected_suggestions\":[\"...\"],"
             "\"kept_constraints\":[\"...\"],"
@@ -133,7 +128,7 @@ class VLMUserSimulationService(UserSimulationService):
             "\"removed_details\":[\"...\"],"
             "\"refined_query\":\"...\","
             "\"reason\":\"...\""
-            "}}"
+            "}"
         )
 
         start = time.time()

@@ -26,6 +26,7 @@ class PromptCollectionService:
             "Give exactly 3 suggestions; each suggestion must be a search phrase, not an instruction. "
             "Avoid repeating details already present in Query unless adding a new visual detail.\n"
             "Query:{input_query}\n"
+            "Visible dialogue context:{context}\n"
             "Evidence:{db}\n"
             "JSON schema:"
             "{{\n"
@@ -38,9 +39,7 @@ class PromptCollectionService:
             "    \"refinement_strategy\": \"...\"\n"
             "  }},\n"
             "  \"suggestions\": [\n"
-            "    {{\"sug\":\"person lying beside a large brown dog\", \"type\":\"add_detail\", \"explain\":\"Adds supported dog detail.\"}},\n"
-            "    {{\"sug\":\"person lying on a couch next to a dog\", \"type\":\"disambiguate\", \"explain\":\"Narrows the setting.\"}},\n"
-            "    {{\"sug\":\"person resting indoors beside a small dog\", \"type\":\"add_detail\", \"explain\":\"Adds supported indoor detail.\"}}\n"
+            "    {{\"sug\":\"<evidence-supported search phrase>\", \"type\":\"add_detail\", \"explain\":\"<evidence-based rationale>\"}}\n"
             "  ]\n"
             "}}"
         )
